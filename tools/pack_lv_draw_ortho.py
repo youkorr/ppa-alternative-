@@ -34,6 +34,10 @@ def main():
     shutil.copytree(PACKAGE, out, dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("build", "managed_components", "sdkconfig", "sdkconfig.old",
                                                   "dependencies.lock", "__pycache__"))
+    # An independently staged candidate already has its own source tree.
+    if (out / "src" / "lv_draw_ortho.c").is_file():
+        print(out)
+        return
     (out / "src").mkdir()
     for name in SOURCES:
         shutil.copy2(ENGINE / name, out / "src" / name)
