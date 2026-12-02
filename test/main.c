@@ -39,6 +39,7 @@
 static int g_failures;
 /* --cores: a second core paints every other tile; how many it painted. */
 static bool g_two_cores;
+static bool g_adaptive_policy;
 static uint32_t g_other_total;
 static int g_cases;
 
@@ -574,7 +575,6 @@ static void scene_text(lv_obj_t * scr)
  * two, one half a core. */
 static lv_obj_t * g_dash_arc, * g_dash_bar, * g_dash_slider, * g_dash_counter, * g_dash_marker;
 static uint32_t g_dash_frame;
-static bool g_adaptive_policy;
 
 static void dash_update(uint32_t frame)
 {
