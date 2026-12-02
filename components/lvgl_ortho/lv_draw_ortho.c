@@ -1347,8 +1347,10 @@ static bool try_fill(lv_draw_task_t * t, const ortho_t * o, const lv_area_t * to
             if(plain && lv_area_intersect(&clipped, &parts[i], &area)) {
                 lv_area_t rect = clipped;
                 lv_area_move(&rect, -target->buf_area.x1, -target->buf_area.y1);
-                if((uint32_t)lv_area_get_size(&rect) < g_fill_min_pixels) {
+                const uint32_t pixels = (uint32_t)lv_area_get_size(&rect);
+                if(pixels < g_fill_min_pixels) {
                     g_stats.fills_cpu_small++;
+                    g_stats.fill_pixels_cpu_small += pixels;
                 }
                 else if(g_fill(&dst, &rect, dsc->color, cf)) {
                     g_stats.fills_handed++;

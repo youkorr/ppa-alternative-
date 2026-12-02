@@ -79,6 +79,7 @@ extern "C" {
 typedef struct {
     uint32_t fills_direct;     /**< solid fills drawn as native rectangles */
     uint32_t fills_cpu_small;  /**< eligible fills left to CPU by the size policy */
+    uint64_t fill_pixels_cpu_small; /**< clipped opaque pixels routed to CPU by the size policy */
     uint32_t tile_pool_blocks; /**< actual allocated blocks, including PSRAM fallback */
     uint32_t tile_pool_bytes;  /**< block allocation bytes including alignment allowance */
     uint32_t tile_bytes;       /**< usable bytes per active tile */

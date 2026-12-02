@@ -2215,8 +2215,8 @@ static void check_camera(int32_t nw, int32_t nh, lv_display_rotation_t rot, int3
  * filled -- not the whole rectangle the next frame is turned over. The frame
  * buffer is scribbled over first, so a part of the ring left unfilled, or
  * filled where it should not be, shows against LVGL's own drawing of the same
- * frame (upright, then turned) over the same scribble. PPA on, for its fill
- * counter. */
+ * frame (upright, then turned) over the same scribble. Count actual fake-PPA
+ * fill pixels and the clipped pixels routed to software by the size policy. */
 static void check_camera_ring(int32_t nw, int32_t nh, lv_display_rotation_t rot, int32_t cw, int32_t ch)
 {
     const lv_color_format_t cf = LV_COLOR_FORMAT_RGB565;
@@ -2244,21 +2244,32 @@ static void check_camera_ring(int32_t nw, int32_t nh, lv_display_rotation_t rot,
     lv_draw_ortho_reset_stats();
     const unsigned long long before = g_p4_fill_pixels;
     cam_next(s->disp, fr[1]);
-    const unsigned long long filled = g_p4_fill_pixels - before;
+    const unsigned long long ppa_filled = g_p4_fill_pixels - before;
     const lv_draw_ortho_stats_t * st = lv_draw_ortho_get_stats();
+    const unsigned long long cpu_filled = st->fill_pixels_cpu_small;
+    const unsigned long long filled = ppa_filled + cpu_filled;
     char what[160];
     snprintf(what, sizeof(what), "camera %dx%d on %dx%d at %s, the ring round it over a scribbled buffer", (int)cw,
              (int)ch, (int)nw, (int)nh, rot_name(rot));
     expect_same(what, s, want, cf);
     g_cases++;
-    if(st->fills_trimmed >= 1 && filled > 0 && filled < (unsigned long long)cw * ch / 4) {
-        printf("  ok    camera %dx%d on %dx%d at %s: only the ring round the frame is filled (%llu pixels, "
-               "not the %d under it)\n", (int)cw, (int)ch, (int)nw, (int)nh, rot_name(rot), filled, (int)(cw * ch));
+    /* The default policy must still exercise the hardware filler. With the
+     * experimental policy, a small ring may legitimately use only software.
+     * Keep the same overdraw limit and the independent pixel comparison. */
+    const bool path_ok = g_adaptive_policy
+                         ? (ppa_filled > 0 || (st->fills_cpu_small > 0 && cpu_filled > 0))
+                         : (ppa_filled > 0 && cpu_filled == 0);
+    if(path_ok && st->fills_trimmed >= 1 && filled > 0 && filled < (unsigned long long)cw * ch / 4) {
+        printf("  ok    camera %dx%d on %dx%d at %s: only the ring round the frame is filled "
+               "(%llu pixels: PPA %llu, CPU-small %llu; not the %d under it)\n",
+               (int)cw, (int)ch, (int)nw, (int)nh, rot_name(rot), filled, ppa_filled, cpu_filled, (int)(cw * ch));
     }
     else {
         g_failures++;
-        printf("  FAIL  camera %dx%d on %dx%d at %s: %llu pixels filled for a frame of %d (%u fills trimmed)\n",
-               (int)cw, (int)ch, (int)nw, (int)nh, rot_name(rot), filled, (int)(cw * ch), st->fills_trimmed);
+        printf("  FAIL  camera %dx%d on %dx%d at %s: %llu pixels filled (PPA %llu, CPU-small %llu) "
+               "for a frame of %d (%u fills trimmed)\n",
+               (int)cw, (int)ch, (int)nw, (int)nh, rot_name(rot), filled, ppa_filled, cpu_filled,
+               (int)(cw * ch), st->fills_trimmed);
     }
     drop_screen(s);
     free(want);
