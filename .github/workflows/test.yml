@@ -30,6 +30,8 @@ jobs:
         run: |
           make -C test -j4 LVGL=/tmp/lvgl BUILD=build-mt CFLAGS="-O2 -g -DLV_USE_OS=1" build-mt/ortho_test
           test/build-mt/ortho_test --cores
+      - name: Experimental bounded pool and CPU/PPA policy
+        run: test/build-mt/ortho_test --cores --adaptive
       - name: Two cores, with no internal RAM for more than two tiles
         run: |
           make -C test -j4 LVGL=/tmp/lvgl BUILD=build-mt2 CFLAGS="-O2 -g -DLV_USE_OS=1 -DLV_DRAW_ORTHO_TEST_TILES=2" build-mt2/ortho_test

@@ -78,6 +78,10 @@ extern "C" {
 /** Counters, so a board can say where its time goes. */
 typedef struct {
     uint32_t fills_direct;     /**< solid fills drawn as native rectangles */
+    uint32_t fills_cpu_small;  /**< eligible fills left to CPU by the size policy */
+    uint32_t tile_pool_blocks; /**< actual allocated blocks, including PSRAM fallback */
+    uint32_t tile_pool_bytes;  /**< block allocation bytes including alignment allowance */
+    uint32_t tile_bytes;       /**< usable bytes per active tile */
     uint32_t fills_handed;     /**< of those, filled by a filler (the PPA) rather than the CPU */
     uint32_t fills_hidden;     /**< of those, not drawn at all: an opaque picture drawn later covers them */
     uint32_t fills_trimmed;    /**< of those, drawn only round an opaque picture drawn later over the rest */
@@ -203,6 +207,12 @@ void lv_draw_ortho_set_filler(lv_draw_ortho_fill_cb_t fill);
  * stays on one core when either is missing.
  */
 bool lv_draw_ortho_set_cores(uint32_t cores);
+
+/** Optional boot-time policy. Call before init, from the LVGL owner task.
+ * max_blocks: 1..4; pipeline_tiles: 2 or 4. Thresholds count pixels.
+ * Returns false if already initialized or invalid. No live buffer resize. */
+bool lv_draw_ortho_configure(uint32_t max_blocks, uint32_t pipeline_tiles,
+                             uint32_t pair_min_pixels, uint32_t fill_min_pixels);
 
 /** Create the draw unit. Call after `lv_init()`. */
 void lv_draw_ortho_init(void);

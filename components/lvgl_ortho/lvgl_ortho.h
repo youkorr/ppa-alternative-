@@ -49,6 +49,10 @@ class LvglOrtho : public Component {
   // turns them on the CPU, which is what to compare the PPA against.
   void set_ppa(bool ppa) { this->ppa_ = ppa; }
   void set_cores(int cores) { this->cores_ = cores; }
+  void set_tile_pool_blocks(uint32_t n) { this->tile_pool_blocks_ = n; }
+  void set_pipeline_tiles(uint32_t n) { this->pipeline_tiles_ = n; }
+  void set_pair_min_pixels(uint32_t n) { this->pair_min_pixels_ = n; }
+  void set_ppa_fill_min_pixels(uint32_t n) { this->ppa_fill_min_pixels_ = n; }
   // Bytes of PSRAM for pictures turned once (lv_draw_ortho_set_image_cache).
   void set_image_cache(size_t bytes) { this->image_cache_ = bytes; }
   // Bytes of internal RAM, both bands together, for turning a big picture in
@@ -94,6 +98,10 @@ class LvglOrtho : public Component {
   int degrees_{0};
   bool ppa_{true};
   int cores_{1};
+  uint32_t tile_pool_blocks_{4};
+  uint32_t pipeline_tiles_{4};
+  uint32_t pair_min_pixels_{LV_DRAW_ORTHO_PAIR_MIN_PX};
+  uint32_t ppa_fill_min_pixels_{0};
   bool cores_on_{false};
   bool sync_on_{false};
   size_t image_cache_{0};

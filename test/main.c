@@ -574,6 +574,7 @@ static void scene_text(lv_obj_t * scr)
  * two, one half a core. */
 static lv_obj_t * g_dash_arc, * g_dash_bar, * g_dash_slider, * g_dash_counter, * g_dash_marker;
 static uint32_t g_dash_frame;
+static bool g_adaptive_policy;
 
 static void dash_update(uint32_t frame)
 {
@@ -648,7 +649,10 @@ static void check_dashboard(int32_t nw, int32_t nh, lv_display_rotation_t rot)
     g_cases++;
     /* The counter and the marker are too small to share (under
      * LV_DRAW_ORTHO_PAIR_MIN_PX); the three controls are not. */
-    if(tiles > 0 && other * 100 >= tiles * 30)
+    if(g_adaptive_policy) {
+        printf("  info  adaptive dashboard: %u tiles, %u on second core\n", (unsigned)tiles, (unsigned)other);
+    }
+    else if(tiles > 0 && other * 100 >= tiles * 30)
         printf("  ok    ...and the second core drew %u%% of its tiles\n", (unsigned)(other * 100 / tiles));
     else {
         g_failures++;
@@ -2871,7 +2875,17 @@ int main(int argc, char ** argv)
     bool quirk = argc > 1 && strcmp(argv[1], "--lvgl-quirk") == 0;
     lv_init();
     lv_tick_set_cb(tick_ms);
+    g_adaptive_policy = argc > 2 && strcmp(argv[2], "--adaptive") == 0;
+    if(g_adaptive_policy && !lv_draw_ortho_configure(1, 2, 32768, 4096)) return 1;
     lv_draw_ortho_init();
+    if(g_adaptive_policy) {
+        g_cases++;
+        if(lv_draw_ortho_get_stats()->tile_pool_blocks != 1 || lv_draw_ortho_configure(4, 4, 8192, 0)) {
+            g_failures++;
+            printf("  FAIL  adaptive boot policy or live reconfiguration guard\n");
+        }
+        else printf("  ok    adaptive boot policy and live reconfiguration guard\n");
+    }
     if(quirk) return lvgl_quirk();
 
     /* The second core: started on request, and refused without an OS --
@@ -3060,6 +3074,15 @@ int main(int argc, char ** argv)
         check_dashboard(720, 1280, LV_DISPLAY_ROTATION_270);   /* Tab5 */
     }
 #endif
+
+    if(g_adaptive_policy) {
+        g_cases++;
+        if(lv_draw_ortho_get_stats()->tile_pool_blocks != 1) {
+            g_failures++;
+            printf("  FAIL  adaptive pool exceeded one block\n");
+        }
+        else printf("  ok    adaptive pool stayed within one block\n");
+    }
 
     /* Last: after it the PPA is stuck, as it would stay on a board. */
     check_ppa_stall(320, 480, LV_DISPLAY_ROTATION_270);

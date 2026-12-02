@@ -59,6 +59,10 @@ CONFIG_SCHEMA = cv.All(
             # Off by default: it takes up to three more tiles of internal RAM
             # and the other core's time. Compare with lvgl_bench first.
             cv.Optional("cores", default=1): cv.int_range(min=1, max=2),
+            cv.Optional("tile_pool_blocks", default=4): cv.int_range(min=1, max=4),
+            cv.Optional("pipeline_tiles", default=4): cv.one_of(2, 4, int=True),
+            cv.Optional("pair_min_pixels", default=8192): cv.int_range(min=0, max=16777216),
+            cv.Optional("ppa_fill_min_pixels", default=0): cv.int_range(min=0, max=16777216),
             # PSRAM for pictures turned once: a wallpaper or a background
             # drawn again is then copied, not turned again. Only pictures
             # that cannot change (compiled in, an `image:`); 0 turns it off.
@@ -153,6 +157,10 @@ async def to_code(config):
     cg.add(var.set_rotation(config[CONF_ROTATION]))
     cg.add(var.set_ppa(config["ppa"]))
     cg.add(var.set_cores(config["cores"]))
+    cg.add(var.set_tile_pool_blocks(config["tile_pool_blocks"]))
+    cg.add(var.set_pipeline_tiles(config["pipeline_tiles"]))
+    cg.add(var.set_pair_min_pixels(config["pair_min_pixels"]))
+    cg.add(var.set_ppa_fill_min_pixels(config["ppa_fill_min_pixels"]))
     cg.add(var.set_image_cache(config["image_cache"]))
     cg.add(var.set_camera_ram(config["camera_ram"]))
     cg.add_define("USE_LVGL_ORTHO")

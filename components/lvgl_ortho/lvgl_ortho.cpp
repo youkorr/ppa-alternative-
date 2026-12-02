@@ -90,6 +90,12 @@ void LvglOrtho::setup() {
   // rows follow each other -- and the panel's own frame buffers have none.
   this->stride_ = (uint32_t) this->width_ * 2;
 
+  if (!lv_draw_ortho_configure(this->tile_pool_blocks_, this->pipeline_tiles_, this->pair_min_pixels_,
+                               this->ppa_fill_min_pixels_)) {
+    ESP_LOGE(TAG, "Ortho policy must be configured before renderer init");
+    this->mark_failed();
+    return;
+  }
   g_self = this;
   lv_draw_ortho_init();
   if (this->ppa_) {
@@ -235,8 +241,13 @@ void LvglOrtho::dump_config() {
   ESP_LOGCONFIG(TAG, "  Panel: %dx%d, buffer in PSRAM", (int) this->width_, (int) this->height_);
   // Where every widget is drawn before it is turned: internal RAM keeps the
   // drawing off the bus the frame buffer and the scan-out share.
-  ESP_LOGCONFIG(TAG, "  Drawing tile: %u KiB in %s", (unsigned) (LV_DRAW_ORTHO_TILE_BYTES / 1024),
-                lv_draw_ortho_get_stats()->tile_internal ? "internal RAM" : "PSRAM (internal RAM was full)");
+  const auto *st = lv_draw_ortho_get_stats();
+  ESP_LOGCONFIG(TAG, "  Drawing tile: %u KiB, pool %u blocks / %u bytes, first block %s", (unsigned) (st->tile_bytes / 1024),
+                (unsigned) st->tile_pool_blocks, (unsigned) st->tile_pool_bytes,
+                st->tile_internal ? "internal RAM" : "PSRAM");
+  ESP_LOGCONFIG(TAG, "  Policy: max %u blocks, %u pipeline tiles, pair >= %u px, PPA fill >= %u px",
+                (unsigned) this->tile_pool_blocks_, (unsigned) this->pipeline_tiles_,
+                (unsigned) this->pair_min_pixels_, (unsigned) this->ppa_fill_min_pixels_);
   if (this->ppa_on_) {
     ESP_LOGCONFIG(TAG, "  Turns: the PPA, %s", lv_draw_ortho_get_stats()->tiles_in_turn >= 2
                   ? "the CPU drawing one tile while it turns the other"
@@ -536,6 +547,12 @@ void LvglOrtho::loop() {
         ESP_LOGI(TAG, "  %u of %u tiles painted on the second core", (unsigned) st->tiles_other_core,
                  (unsigned) st->tiles);
       }
+      ESP_LOGI(TAG, "  Ortho policy: pool=%u bytes (%u blocks), tile=%u bytes, fills CPU-small=%u PPA=%u; SRAM free=%u min=%u largest=%u",
+               (unsigned) st->tile_pool_bytes, (unsigned) st->tile_pool_blocks, (unsigned) st->tile_bytes,
+               (unsigned) st->fills_cpu_small, (unsigned) st->fills_handed,
+               (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+               (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+               (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
       lv_draw_ortho_reset_stats();
     }
     this->last_report_ = now;
