@@ -229,6 +229,7 @@ psram:
 
 esp32_hosted:
   variant: esp32c6
+  active_high: true
   clk_pin: GPIO18
   cmd_pin: GPIO19
   d0_pin: GPIO14

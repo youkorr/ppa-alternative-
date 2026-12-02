@@ -242,6 +242,7 @@ void LvglOrtho::dump_config() {
   // Where every widget is drawn before it is turned: internal RAM keeps the
   // drawing off the bus the frame buffer and the scan-out share.
   const auto *st = lv_draw_ortho_get_stats();
+  (void) st;  // log macros may compile out in host tests
   ESP_LOGCONFIG(TAG, "  Drawing tile: %u KiB, pool %u blocks / %u bytes, first block %s", (unsigned) (st->tile_bytes / 1024),
                 (unsigned) st->tile_pool_blocks, (unsigned) st->tile_pool_bytes,
                 st->tile_internal ? "internal RAM" : "PSRAM");
