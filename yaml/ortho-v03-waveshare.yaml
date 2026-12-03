@@ -4,7 +4,8 @@
 
 # Ortho 0.3 experimental A/B. Copy the file alongside secrets.yaml.
 # Baseline: set tile_pool_blocks=4, pipeline_tiles=4, pair_min_pixels=8192,
-# ppa_fill_min_pixels=0. Keep camera_ram=0 and the same framebuffer count.
+# ppa_fill_min_pixels=0. Keep camera_ram=0 and the same display backend.
+# Uses ESPHome's official LVGL and MIPI DSI (copy path, no fork panel buffers).
 # The proposed thresholds are not hardware validated yet.
 substitutions:
   tile_pool_blocks: "1"
@@ -28,13 +29,6 @@ esphome:
   friendly_name: LVGL test Waveshare
 
 external_components:
-  - source:
-      type: git
-      url: https://github.com/youkorr/lvgl_9.5
-      ref: cde878556cf6adfa05eb1d9dd5cf095dfb49c9d4
-    # mipi_dsi from the fork: it is what gives the display its own frame
-    # buffers (framebuffers: 3).
-    components: [lvgl, mipi_dsi]
   - source:
       type: git
       url: https://github.com/youkorr/ppa-alternative-
@@ -87,10 +81,7 @@ lvgl:
   buffer_size: 100%
   color_depth: 16
   byte_order: little_endian
-  # false beside lvgl_ortho: the fork's PPA blending and lvgl_ortho's turns
-  # stalled the PPA on a Tab5. True only in mode lvgl, to compare.
-  use_ppa: false
-  use_ppa_img: false
+  # Ortho disables LVGL's own PPA draw unit during code generation.
   style_definitions:
     - id: card
       bg_color: 0x1E2633
@@ -229,7 +220,6 @@ psram:
 
 esp32_hosted:
   variant: esp32c6
-  active_high: true
   clk_pin: GPIO18
   cmd_pin: GPIO19
   d0_pin: GPIO14
@@ -252,7 +242,7 @@ display:
     # lvgl_ortho's or lvgl's, never the panel's own.
     model: WAVESHARE-ESP32-P4-WIFI6-TOUCH-LCD-7B
     pixel_mode: 16
-    framebuffers: 3        # mode panel_fbs; comment out for modes ortho and lvgl
+    # Official MIPI DSI: Ortho uses its copy fallback, not fork scan-out buffers.
 
 output:
   - platform: ledc
