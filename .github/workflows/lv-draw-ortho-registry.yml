@@ -16,6 +16,10 @@ on:
       - "registry/lv_draw_ortho/**"
       - "components/lvgl_ortho/lv_draw_ortho*"
       - "tools/pack_lv_draw_ortho.py"
+      - "test/standalone.c"
+      - "test/Makefile"
+      - "test/lv_conf.h"
+      - "patches/lvgl-*.patch"
       - ".github/workflows/lv-draw-ortho-registry.yml"
   workflow_dispatch:
     inputs:
