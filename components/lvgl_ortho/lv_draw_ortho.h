@@ -47,6 +47,9 @@ extern "C" {
 
 #if LV_USE_DRAW_ORTHO
 
+#ifndef LV_DRAW_ORTHO_FINAL_OPT
+#define LV_DRAW_ORTHO_FINAL_OPT 0
+#endif
 #ifndef LV_DRAW_ORTHO_COMPACT_JOBS
 #define LV_DRAW_ORTHO_COMPACT_JOBS 0
 #endif
@@ -103,6 +106,9 @@ typedef struct {
     uint32_t profile_tile_candidates;       /**< original candidate span before compaction */
     uint32_t compact_job_tests, compact_job_used;
     uint32_t compact_grad_hits, compact_grad_builds;
+    uint32_t shadow_native_hits, shadow_extra_hits, shadow_extra_builds;
+    uint32_t occluded_jobs;
+    uint64_t occlusion_us;
     uint64_t compact_grad_pixels, compact_grad_us;
     uint32_t pair_early_out;   /**< pairs with owner tile submitted before worker join */
     uint32_t pair_joins;       /**< worker joins */

@@ -64,6 +64,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional("benchmark_shadow_cache", default=0): cv.one_of(0, 48, int=True),
             cv.Optional("benchmark_compact_jobs", default=False): cv.boolean,
             cv.Optional("benchmark_compact_gradient", default=False): cv.boolean,
+            cv.Optional("benchmark_final_opt", default=False): cv.boolean,
             cv.Optional("tile_pool_blocks", default=4): cv.int_range(min=1, max=4),
             cv.Optional("pipeline_tiles", default=4): cv.one_of(2, 4, int=True),
             cv.Optional("pair_min_pixels", default=8192): cv.int_range(min=0, max=16777216),
@@ -109,6 +110,12 @@ def _final_validate(config):
         raise cv.Invalid("benchmark_shadow_cache requires cores: 1 and benchmark_lvgl_no_os: true; LVGL cache is shared")
     if config["benchmark_compact_gradient"] and (config["cores"] != 1 or not config["benchmark_lvgl_no_os"]):
         raise cv.Invalid("benchmark_compact_gradient requires cores: 1 and benchmark_lvgl_no_os: true")
+    if config["benchmark_final_opt"] and (
+        config["cores"] != 1 or not config["benchmark_lvgl_no_os"]
+        or config["benchmark_shadow_cache"] != 48
+        or not config["benchmark_compact_jobs"] or not config["benchmark_compact_gradient"]
+    ):
+        raise cv.Invalid("benchmark_final_opt requires synchronous mono, shadow cache 48, and both compact paths")
     full = fv.full_config.get()
     blocks = _lvgl_blocks(full)
     if len(blocks) != 1:
@@ -144,7 +151,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 MATRIX_DEFINES = ("LV_USE_FLOAT", "LV_USE_MATRIX", "LV_DRAW_TRANSFORM_USE_MATRIX")
 
 
-def _force_matrix_defines(no_os, shadow_cache, compact_jobs, compact_gradient):
+def _force_matrix_defines(no_os, shadow_cache, compact_jobs, compact_gradient, final_opt):
     """Set the three defines and write lv_conf.h again.
 
     Done AFTER the lvgl component's own to_code, because that is where it
@@ -174,6 +181,10 @@ def _force_matrix_defines(no_os, shadow_cache, compact_jobs, compact_gradient):
     defines["LV_DRAW_SW_SHADOW_CACHE_SIZE"] = str(shadow_cache)
     defines["LV_DRAW_ORTHO_COMPACT_JOBS"] = "1" if compact_jobs else "0"
     defines["LV_DRAW_ORTHO_COMPACT_GRADIENT"] = "1" if compact_gradient else "0"
+    defines["LV_DRAW_ORTHO_FINAL_OPT"] = "1" if final_opt else "0"
+    if final_opt:
+        # One block divided between two 72 KiB render tiles instead of 64.
+        defines["LV_DRAW_ORTHO_TILE_BYTES"] = str(144 * 1024)
     write_file_if_changed(CORE.relative_src_path(lv.LV_CONF_FILENAME), lv.generate_lv_conf_h())
 
 
@@ -182,7 +193,8 @@ async def to_code(config):
     from esphome.core import CORE
 
     _force_matrix_defines(config["benchmark_lvgl_no_os"], config["benchmark_shadow_cache"],
-                          config["benchmark_compact_jobs"], config["benchmark_compact_gradient"])
+                          config["benchmark_compact_jobs"], config["benchmark_compact_gradient"],
+                          config["benchmark_final_opt"])
 
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)

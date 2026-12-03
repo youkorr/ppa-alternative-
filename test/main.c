@@ -2908,6 +2908,46 @@ static void check_compact_gradient(void)
 }
 #endif
 
+#if LV_DRAW_ORTHO_FINAL_OPT
+static void scene_final_optimization(lv_obj_t * scr)
+{
+    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(scr, lv_color_hex(0x102030), 0);
+    for(int i = 0; i < 6; i++) {
+        lv_obj_t * card = lv_obj_create(scr);
+        no_scroll(card);
+        lv_obj_set_pos(card, 14 + (i % 3) * 102, 14 + (i / 3) * 90);
+        lv_obj_set_size(card, 86, 74);
+        lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(card, lv_color_hex(0x405060 + i * 0x020300), 0);
+        lv_obj_set_style_radius(card, i % 2 ? 10 : 16, 0);
+        lv_obj_set_style_shadow_width(card, i % 2 ? 14 : 24, 0);
+        lv_obj_set_style_shadow_opa(card, LV_OPA_60, 0);
+        lv_obj_set_style_shadow_offset_y(card, 5, 0);
+    }
+    /* Overlapping opaque rectangle and a translucent control exercise the
+     * culling boundary; translucent fills must not be used as occluders. */
+    lv_obj_t * top = lv_obj_create(scr);
+    no_scroll(top);
+    lv_obj_set_pos(top, 24, 36);
+    lv_obj_set_size(top, 75, 38);
+    lv_obj_set_style_radius(top, 0, 0);
+    lv_obj_set_style_bg_opa(top, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(top, lv_color_hex(0xABCDEF), 0);
+    lv_obj_t * alpha = lv_obj_create(scr);
+    no_scroll(alpha);
+    lv_obj_set_pos(alpha, 135, 44);
+    lv_obj_set_size(alpha, 73, 38);
+    lv_obj_set_style_bg_opa(alpha, LV_OPA_50, 0);
+}
+static void check_final_optimization(void)
+{
+    check_scene("final opt alternating shadow shapes and overlap", 336, 224, LV_COLOR_FORMAT_RGB565, LV_DISPLAY_ROTATION_180, scene_final_optimization);
+    check_scene("final opt rotated shapes", 224, 336, LV_COLOR_FORMAT_RGB565, LV_DISPLAY_ROTATION_90, scene_final_optimization);
+    check_scene("final opt other format fallback", 336, 224, LV_COLOR_FORMAT_XRGB8888, LV_DISPLAY_ROTATION_270, scene_final_optimization);
+}
+#endif
+
 int main(int argc, char ** argv)
 {
     bool run_bench = argc > 1 && strcmp(argv[1], "--bench") == 0;
@@ -2979,6 +3019,9 @@ int main(int argc, char ** argv)
 
 #if LV_DRAW_ORTHO_COMPACT_GRADIENT
     check_compact_gradient();
+#endif
+#if LV_DRAW_ORTHO_FINAL_OPT
+    check_final_optimization();
 #endif
     check_image_caches();
     check_flashes();

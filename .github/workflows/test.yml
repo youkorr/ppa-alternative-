@@ -318,7 +318,8 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          for p in Path("yaml").glob("ortho-target30-*.yaml"):
+          for variant in ("reference", "compact", "direct"):
+              p = Path(f"yaml/ortho-target30-{variant}.yaml")
               s = p.read_text()
               old = '  - source:\n      type: git\n      url: https://github.com/youkorr/ppa-alternative-\n      ref: experimental/ortho-v03-target30\n    components: [lvgl_ortho, lvgl_bench]\n    refresh: 0s'
               assert s.count(old) == 1
@@ -366,3 +367,37 @@ jobs:
           printf 'wifi_ssid: "test"\nwifi_password: "testtest"\napi_encryption_key: "kIuGSIsyjV6h5x0uC4ToRJKNJa6tRtjSFdbTB8PA36A="\n' > yaml/secrets.yaml
       - run: esphome config yaml/ortho-target30-final.yaml
       - run: esphome compile yaml/ortho-target30-final.yaml
+
+  ortho-target30-optimized:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install "git+https://github.com/esphome/esphome@dev"
+      - name: Local pinned renderer and test secrets
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("yaml/ortho-target30-optimized.yaml")
+          s = p.read_text()
+          old = '  - source:\n      type: git\n      url: https://github.com/youkorr/ppa-alternative-\n      ref: experimental/ortho-v03-final-optimization\n    components: [lvgl_ortho, lvgl_bench]\n    refresh: 0s'
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, '  - source:\n      type: local\n      path: ../components\n    components: [lvgl_ortho, lvgl_bench]'))
+          PY
+          printf 'wifi_ssid: "test"\nwifi_password: "testtest"\napi_encryption_key: "kIuGSIsyjV6h5x0uC4ToRJKNJa6tRtjSFdbTB8PA36A="\n' > yaml/secrets.yaml
+      - run: esphome config yaml/ortho-target30-optimized.yaml
+      - run: esphome compile yaml/ortho-target30-optimized.yaml
+
+  target30-optimized-pixel-exact:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: git clone --depth 1 -b v9.6.0 https://github.com/lvgl/lvgl /tmp/lvgl
+      - name: Final optimization and same dashboard pixel comparisons
+        run: |
+          make -C test -j4 LVGL=/tmp/lvgl BUILD=build-finalopt CFLAGS="-O2 -g -DLV_DRAW_ORTHO_COMPACT_JOBS=1 -DLV_DRAW_ORTHO_COMPACT_GRADIENT=1 -DLV_DRAW_SW_SHADOW_CACHE_SIZE=48 -DLV_DRAW_ORTHO_FINAL_OPT=1 -DLV_DRAW_ORTHO_TILE_BYTES=147456" build-finalopt/ortho_test
+          test/build-finalopt/ortho_test --mono --adaptive

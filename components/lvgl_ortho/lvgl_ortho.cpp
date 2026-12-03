@@ -636,6 +636,11 @@ void LvglOrtho::loop() {
           ESP_LOGI(TAG, "    Compact gradient: hits=%u builds=%u pixels=%u time_ms=%.2f SRAM_table=4096",
                    (unsigned) st->compact_grad_hits, (unsigned) st->compact_grad_builds,
                    (unsigned) st->compact_grad_pixels, st->compact_grad_us / 1000.0);
+        if (LV_DRAW_ORTHO_FINAL_OPT)
+          ESP_LOGI(TAG, "    Final opt: shadow_native=%u shadow_extra=%u shadow_builds=%u occluded=%u occlusion_ms=%.2f extra_cache=%u",
+                   (unsigned) st->shadow_native_hits, (unsigned) st->shadow_extra_hits,
+                   (unsigned) st->shadow_extra_builds, (unsigned) st->occluded_jobs,
+                   st->occlusion_us / 1000.0, 4624u);
         ESP_LOGI(TAG, "    LVGL stages: prep_ms=%.2f finish_ms=%.2f text_lock_ms=%.2f wait_ppa_ms=%.2f",
                  st->profile_prep_us / 1000.0, st->profile_finish_us / 1000.0,
                  st->profile_text_lock_us / 1000.0, st->wait_us / 1000.0);

@@ -1,0 +1,569 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 youkorr
+# Part of ppa-alternative: https://github.com/youkorr/ppa-alternative-
+
+# Single final optimization benchmark: normal 16ms loop and verified synchronous full refresh.
+# Timing counters are diagnostic; compare like-for-like instrumented variants.
+# Do not touch the display during the run.
+substitutions:
+  bench_variant: "target30-optimized"
+  bench_framebuffers: "3"
+  tile_pool_blocks: "1"
+  pipeline_tiles: "2"
+  pair_min_pixels: "32768"
+  ppa_fill_min_pixels: "4096"
+
+lvgl_ortho:
+  id: ortho
+  rotation: 180
+  ppa: true
+  cores: 1
+  benchmark_lvgl_no_os: true
+  benchmark_shadow_cache: 48
+  benchmark_compact_jobs: true
+  benchmark_compact_gradient: true
+  benchmark_final_opt: true
+  native_dsi: true
+  camera_ram: 0
+  tile_pool_blocks: ${tile_pool_blocks}
+  pipeline_tiles: ${pipeline_tiles}
+  pair_min_pixels: ${pair_min_pixels}
+  ppa_fill_min_pixels: ${ppa_fill_min_pixels}
+
+esphome:
+  name: ws-overlap-candidate
+  friendly_name: Waveshare overlap candidate
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          auto *disp = lv_display_get_default();
+          if (disp == nullptr) return;
+          lv_display_add_event_cb(disp, [](lv_event_t *) {
+            const uint32_t now = micros();
+            if (id(bench_prev_ready) != 0) {
+              id(bench_gap_us) += now - id(bench_prev_ready);
+              id(bench_gap_count)++;
+            }
+            id(bench_frame_start) = now;
+            id(bench_in_frame) = true;
+          }, LV_EVENT_RENDER_START, nullptr);
+          lv_display_add_event_cb(disp, [](lv_event_t *) {
+            if (!id(bench_in_frame)) return;
+            id(bench_in_frame) = false;
+            const uint32_t dt = micros() - id(bench_frame_start);
+            id(bench_frames)++;
+            id(bench_render_us) += dt;
+            if (dt > id(bench_worst_us)) id(bench_worst_us) = dt;
+            id(bench_prev_ready) = micros();
+          }, LV_EVENT_REFR_READY, nullptr);
+          id(bench_window) = millis();
+          id(bench_ready) = true;
+          id(bench_original_loop) = App.get_loop_interval();
+          ESP_LOGI("final_bench", "FINAL_OPT_V1 starting idle; normal_loop=%u ms panel_buffers=%u",
+                   (unsigned) id(bench_original_loop), (unsigned) ${bench_framebuffers});
+
+external_components:
+  - source: github://pr#23332
+    components: [mipi_dsi]
+    refresh: 0s
+  - source:
+      type: git
+      url: https://github.com/youkorr/ppa-alternative-
+      ref: experimental/ortho-v03-final-optimization
+    components: [lvgl_ortho, lvgl_bench]
+    refresh: 0s
+
+logger:
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+
+light:
+  - platform: monochromatic
+    id: backlight
+    name: "Backlight"
+    output: backlight_pwm
+    restore_mode: ALWAYS_ON
+
+globals:
+  - id: bench_ready
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+  - id: bench_in_frame
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+  - id: bench_phase
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_samples
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_frames
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_frame_start
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_render_us
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_worst_us
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_prev_ready
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_gap_us
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_gap_count
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_window
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_requests
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_value
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+
+  - id: bench_start_sram
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_start_psram
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_start_largest
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_heap_errors
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_original_loop
+    type: uint32_t
+    restore_value: false
+    initial_value: '16'
+  - id: bench_last_request
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_request_period_us
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_request_period_count
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_sync_us
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_sync_calls
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_sync_frames
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+
+# Original 33ms interval with synchronous full refresh; no faster main-loop mode.
+interval:
+  - interval: 33ms
+    then:
+      - lambda: |-
+          if (!id(bench_ready)) return;
+          const char *names[] = {"idle", "slider", "multi", "large_card", "full_normal", "full_deadline", "final_idle"};
+          const char *variant = "${bench_variant}";
+          constexpr uint32_t INTERNAL = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+          constexpr uint32_t EXTERNAL = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+          const uint32_t now = millis();
+          const uint32_t elapsed = now - id(bench_window);
+          // Fixed-size sampler shared by all variants, no heap allocations.
+          struct CpuSample {
+            uint32_t total;
+            uint32_t idle[2];
+            bool ok;
+          };
+          static CpuSample previous{};
+          static bool initialized = false;
+          auto snapshot = []() -> CpuSample {
+            CpuSample s{};
+            static TaskStatus_t tasks[64];
+            configRUN_TIME_COUNTER_TYPE total = 0;
+            const UBaseType_t count = uxTaskGetSystemState(tasks, 64, &total);
+            unsigned mask = 0;
+            for (UBaseType_t n = 0; n < count; ++n) {
+              const char *name = tasks[n].pcTaskName;
+              if (name && strcmp(name, "IDLE0") == 0) {
+                s.idle[0] = (uint32_t) tasks[n].ulRunTimeCounter;
+                mask |= 1;
+              } else if (name && strcmp(name, "IDLE1") == 0) {
+                s.idle[1] = (uint32_t) tasks[n].ulRunTimeCounter;
+                mask |= 2;
+              }
+            }
+            s.total = (uint32_t) total;
+            s.ok = count > 0 && mask == 3;
+            return s;
+          };
+          if (!initialized) {
+            previous = snapshot();
+            initialized = true;
+            id(bench_window) = now;
+            id(bench_frames) = 0;
+            id(bench_render_us) = 0;
+            id(bench_worst_us) = 0;
+            id(bench_prev_ready) = 0;
+            id(bench_gap_us) = 0;
+            id(bench_gap_count) = 0;
+            return;
+          }
+          if (elapsed >= 10000) {
+            const CpuSample current = snapshot();
+            const uint32_t dt = current.total - previous.total;
+            const uint32_t idle0 = current.idle[0] - previous.idle[0];
+            const uint32_t idle1 = current.idle[1] - previous.idle[1];
+            // Unsigned subtraction tolerates one 32-bit timer wrap per sample.
+            const bool cpu_ok = current.ok && previous.ok && dt > 0 &&
+                                idle0 <= dt && idle1 <= dt;
+            const float cpu0 = cpu_ok ? 100.0f * (1.0f - (float) idle0 / dt) : -1.0f;
+            const float cpu1 = cpu_ok ? 100.0f * (1.0f - (float) idle1 / dt) : -1.0f;
+            const uint32_t frames = id(bench_frames);
+            const uint32_t phase = id(bench_phase);
+            const uint32_t sample = id(bench_samples);
+            const uint32_t scene = phase == 5 ? 4 : (phase == 6 ? 0 : phase);
+            const bool warmup = sample == 0;
+            const uint32_t sram = heap_caps_get_free_size(INTERNAL);
+            const uint32_t psram = heap_caps_get_free_size(EXTERNAL);
+            const uint32_t largest = heap_caps_get_largest_free_block(INTERNAL);
+            const uint32_t ps_largest = heap_caps_get_largest_free_block(EXTERNAL);
+            ESP_LOGI("final_bench",
+                     "variant=%s phase=%s scene=%s sample=%u status=%s requests=%u frames=%u FPS=%.2f render_avg_ms=%.2f worst_ms=%.2f window_ms=%u",
+                     variant, names[phase], names[scene], (unsigned) (sample + 1),
+                     warmup ? "warm-up" : "measure",
+                     (unsigned) id(bench_requests), (unsigned) frames,
+                     frames * 1000.0f / elapsed,
+                     frames ? id(bench_render_us) / (1000.0f * frames) : 0.0f,
+                     id(bench_worst_us) / 1000.0f, (unsigned) elapsed);
+            // Use the existing final_bench tag so the pacing lines survive
+            // the same log filtering as the FPS summary.
+            ESP_LOGI("final_bench", "PACING_V1 phase=%s sample=%u loop_ms=%u gaps=%u ready_to_start_ms=%.2f request_period_ms=%.2f sync_calls=%u sync_frames=%u sync_avg_ms=%.2f",
+                     names[phase], (unsigned) (sample + 1), (unsigned) App.get_loop_interval(),
+                     (unsigned) id(bench_gap_count),
+                     id(bench_gap_count) ? id(bench_gap_us) / (1000.0f * id(bench_gap_count)) : 0.0f,
+                     id(bench_request_period_count) ? id(bench_request_period_us) / (1000.0f * id(bench_request_period_count)) : 0.0f,
+                     (unsigned) id(bench_sync_calls), (unsigned) id(bench_sync_frames),
+                     id(bench_sync_calls) ? id(bench_sync_us) / (1000.0f * id(bench_sync_calls)) : 0.0f);
+            ESP_LOGI("final_cpu",
+                     "variant=%s phase=%s sample=%u valid=%u core0=%.2f%% core1=%.2f%% mean=%.2f%% busy_us_per_frame=%.1f",
+                     variant, names[phase], (unsigned) (sample + 1), (unsigned) cpu_ok,
+                     cpu0, cpu1, cpu_ok ? (cpu0 + cpu1) / 2.0f : -1.0f,
+                     cpu_ok && frames ? (2.0 * dt - idle0 - idle1) / frames : -1.0);
+            ESP_LOGI("final_mem",
+                     "variant=%s phase=%s sample=%u sram_free=%u sram_boot_min=%u sram_largest=%u psram_free=%u psram_boot_min=%u psram_largest=%u dma_internal_free=%u",
+                     variant, names[phase], (unsigned) (sample + 1),
+                     (unsigned) sram, (unsigned) heap_caps_get_minimum_free_size(INTERNAL), (unsigned) largest,
+                     (unsigned) psram, (unsigned) heap_caps_get_minimum_free_size(EXTERNAL), (unsigned) ps_largest,
+                     (unsigned) heap_caps_get_free_size(MALLOC_CAP_DMA | INTERNAL));
+            if (phase == 0 && sample == 2) {
+              id(bench_start_sram) = sram;
+              id(bench_start_psram) = psram;
+              id(bench_start_largest) = largest;
+              ESP_LOGI("final_mem", "BASELINE sram=%u psram=%u largest=%u",
+                       (unsigned) sram, (unsigned) psram, (unsigned) largest);
+            }
+            ++id(bench_samples);
+            const bool done = id(bench_samples) >= 3;
+            if (done) {
+              const bool heap_ok = heap_caps_check_integrity_all(false);
+              if (!heap_ok) id(bench_heap_errors)++;
+              ESP_LOGI("final_mem", "heap_integrity=%s errors=%u",
+                       heap_ok ? "OK" : "FAIL", (unsigned) id(bench_heap_errors));
+            }
+            if (done) {
+              if (phase == 6) {
+                ESP_LOGI("final_result",
+                         "variant=%s short benchmark idle_sram_delta=%d idle_psram_delta=%d idle_largest_delta=%d heap_errors=%u",
+                         variant, (int) sram - (int) id(bench_start_sram),
+                         (int) psram - (int) id(bench_start_psram),
+                         (int) largest - (int) id(bench_start_largest), (unsigned) id(bench_heap_errors));
+                ESP_LOGI("final_result", "Benchmark complete; display remains idle");
+                id(bench_ready) = false;
+                return;
+              }
+              if (phase == 4) id(bench_phase) = 6;
+              else ++id(bench_phase);
+              id(bench_samples) = 0;
+              ESP_LOGI("final_bench", "Starting phase %s", names[id(bench_phase)]);
+            }
+            // Sample after logging and integrity checks so these are outside the next window.
+            previous = snapshot();
+            id(bench_window) = millis();
+            id(bench_frames) = 0;
+            id(bench_render_us) = 0;
+            id(bench_worst_us) = 0;
+            id(bench_requests) = 0;
+            id(bench_last_request) = 0;
+            id(bench_request_period_us) = 0;
+            id(bench_request_period_count) = 0;
+            id(bench_sync_us) = 0;
+            id(bench_sync_calls) = 0;
+            id(bench_sync_frames) = 0;
+            id(bench_prev_ready) = 0;
+            id(bench_gap_us) = 0;
+            id(bench_gap_count) = 0;
+          }
+          const uint32_t phase = id(bench_phase);
+          if (phase == 0 || phase == 6) return;
+          const uint32_t scene = phase;
+          const uint32_t request_start = micros();
+          if (id(bench_last_request) != 0) {
+            id(bench_request_period_us) += request_start - id(bench_last_request);
+            id(bench_request_period_count)++;
+          }
+          id(bench_last_request) = request_start;
+          id(bench_value) = (id(bench_value) + 2) % 200;
+          const int value = id(bench_value) <= 100 ? id(bench_value) : 200 - id(bench_value);
+          if (scene == 1 || scene == 2 || scene == 4) {
+            lv_slider_set_value(id(bench_slider), value, LV_ANIM_OFF);
+            if (scene == 2 || scene == 4) {
+              lv_arc_set_value(id(bench_arc), value);
+              lv_bar_set_value(id(bench_bar), 100 - value, LV_ANIM_OFF);
+            }
+          }
+          if (scene == 3) {
+            const uint32_t rgb = ((32 + value) << 16) | (38 << 8) | (51 + value);
+            lv_obj_set_style_bg_color(id(bench_card), lv_color_hex(rgb), LV_PART_MAIN);
+          }
+          if (scene == 4) lv_obj_invalidate(lv_screen_active());
+          id(bench_requests)++;
+          if (scene == 4) {
+            const uint32_t before = id(bench_frames);
+            const uint32_t start = micros();
+            lv_refr_now(lv_display_get_default());
+            id(bench_sync_us) += micros() - start;
+            id(bench_sync_calls)++;
+            id(bench_sync_frames) += id(bench_frames) - before;
+          }
+
+# An ordinary interface: text, rounded cards with borders and shadows, a
+# gradient, an arc, a bar, a slider and a switch -- what a dashboard is made
+# of. Only the changing widgets or card are invalidated by LVGL.
+lvgl:
+  # Ortho supplies rotation. Stock variant sets rotation here.
+  displays:
+    - panel
+  buffer_size: 100%
+  color_depth: 16
+  byte_order: little_endian
+  # Ortho disables LVGL's own PPA draw unit during code generation.
+  style_definitions:
+    - id: card
+      bg_color: 0x1E2633
+      border_color: 0x3A4A63
+      border_width: 2
+      radius: 16
+      shadow_color: 0x000000
+      shadow_width: 24
+      shadow_opa: 60%
+      shadow_offset_y: 6
+      pad_all: 12
+  pages:
+    - id: test_page
+      bg_color: 0x0B1220
+      bg_grad_color: 0x23345A
+      bg_grad_dir: VER
+      pad_all: 16
+      layout:
+        type: FLEX
+        flex_flow: ROW_WRAP
+        flex_align_main: SPACE_EVENLY
+        flex_align_track: CENTER
+        pad_row: 16
+        pad_column: 16
+      widgets:
+        - label:
+            width: 100%
+            text: "LVGL test -- Waveshare 7B"
+            text_color: 0xFFFFFF
+            text_font: montserrat_28
+        - obj:
+            id: bench_card
+            styles: card
+            width: 30%
+            height: 34%
+            widgets:
+              - label:
+                  align: TOP_LEFT
+                  text: "Salon"
+                  text_color: 0xDDE6F5
+                  text_font: montserrat_20
+              - arc:
+                  id: bench_arc
+                  align: CENTER
+                  width: 60%
+                  height: 75%
+                  value: 65
+                  arc_color: 0x334155
+                  indicator:
+                    arc_color: 0xF59E0B
+              - label:
+                  align: CENTER
+                  text: "21.5 °C"
+                  text_color: 0xFFFFFF
+        - obj:
+            styles: card
+            width: 30%
+            height: 34%
+            widgets:
+              - label:
+                  align: TOP_LEFT
+                  text: "Lumiere"
+                  text_color: 0xDDE6F5
+                  text_font: montserrat_20
+              - switch:
+                  align: CENTER
+                  state:
+                    checked: true
+              - slider:
+                  id: bench_slider
+                  align: BOTTOM_MID
+                  width: 85%
+                  value: 40
+        - obj:
+            styles: card
+            width: 30%
+            height: 34%
+            widgets:
+              - label:
+                  align: TOP_LEFT
+                  text: "Batterie"
+                  text_color: 0xDDE6F5
+                  text_font: montserrat_20
+              - bar:
+                  id: bench_bar
+                  align: CENTER
+                  width: 85%
+                  height: 18%
+                  value: 72
+              - label:
+                  align: BOTTOM_MID
+                  text: "72 %, 1.4 kW"
+                  text_color: 0xFFFFFF
+        - button:
+            styles: card
+            width: 22%
+            height: 16%
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "Scene soir"
+        - button:
+            styles: card
+            width: 22%
+            height: 16%
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "Volets"
+        - button:
+            styles: card
+            width: 22%
+            height: 16%
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "Musique"
+        - label:
+            width: 100%
+            text: "Le texte compte aussi : beaucoup de petites lettres, sur un fond en degrade, comme un vrai tableau de bord."
+            text_color: 0xB8C4D9
+            long_mode: WRAP
+
+# ---- The board: Waveshare ESP32-P4-WIFI6-Touch-LCD-7B ----------------------
+# As in youkorr/esphome_esp-video yaml/ws-wired-portall.yaml, which runs on
+# this board.
+esp32:
+  variant: esp32p4
+  board: esp32-p4-evboard
+  flash_size: 32MB
+  cpu_frequency: 360MHz
+  framework:
+    type: esp-idf
+    version: 6.1.1
+    sdkconfig_options:
+      CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS: 'y'
+      CONFIG_FREERTOS_USE_TRACE_FACILITY: 'y'
+      CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER: 'y'
+    advanced:
+      enable_idf_experimental_features: true
+
+psram:
+  mode: hex
+  speed: 200MHz
+
+esp32_hosted:
+  variant: esp32c6
+  clk_pin: GPIO18
+  cmd_pin: GPIO19
+  d0_pin: GPIO14
+  d1_pin: GPIO15
+  d2_pin: GPIO16
+  d3_pin: GPIO17
+  reset_pin: GPIO54
+  use_psram: false
+  slot: 1
+
+esp_ldo:
+  - voltage: 2.5V
+    channel: 3
+
+display:
+  - platform: mipi_dsi
+    id: panel
+    # Its reset pin (33), timings and EK79007 init are in the model. The
+    # model cannot mirror the panel (no_transform), so a turn of 180 is
+    # lvgl_ortho's or lvgl's, never the panel's own.
+    model: WAVESHARE-ESP32-P4-WIFI6-TOUCH-LCD-7B
+    pixel_mode: 16
+    color_depth: 16
+    framebuffers: ${bench_framebuffers}
+
+output:
+  - platform: ledc
+    id: backlight_pwm
+    pin: GPIO32
+    frequency: 1000Hz
+    inverted: true

@@ -15,6 +15,12 @@
 #if LV_USE_DRAW_ORTHO
 
 #include "lvgl_private.h"
+#if LV_DRAW_ORTHO_FINAL_OPT
+#if LVGL_VERSION_MAJOR != 9 || LVGL_VERSION_MINOR != 6 || LV_USE_OS != LV_OS_NONE || !LV_DRAW_SW_COMPLEX || LV_DRAW_SW_SHADOW_CACHE_SIZE != 48 || !LV_DRAW_ORTHO_COMPACT_JOBS
+#error "Final optimization requires LVGL 9.6, synchronous rendering, shadow cache 48 and compact jobs"
+#endif
+#include "src/core/lv_global.h"
+#endif
 #if LV_DRAW_ORTHO_COMPACT_GRADIENT
 #if LVGL_VERSION_MAJOR != 9 || LVGL_VERSION_MINOR != 6 || LV_USE_OS != LV_OS_NONE || !LV_DRAW_SW_COMPLEX
 #error "Compact gradient experiment requires LVGL 9.6 synchronous software drawing"
@@ -658,12 +664,85 @@ static unsigned profile_kind(const lv_draw_task_t * t)
     }
 }
 
+#if LV_DRAW_ORTHO_FINAL_OPT
+/* LVGL's own single-entry corner cache is the working buffer. Retain two
+ * previous shapes, populated only from the native cache AFTER LVGL builds
+ * them. Never alter the renderer's opacity math or mirrored work buffer.
+ * Synchronous LV_OS_NONE is mandatory; no concurrent cache mutation.
+ * LVGL 9.6 keys its corner by (width + clamped radius, clamped radius).
+ * Offsets and opacity do not affect that native key. */
+static lv_draw_sw_shadow_cache_t g_shadow_extra[2];
+static unsigned g_shadow_next;
+
+static bool shadow_key(const lv_draw_task_t * t, const lv_area_t * area, int32_t * size, int32_t * radius)
+{
+    if(t->type != LV_DRAW_DSC_TYPE_BOX_SHADOW) return false;
+    const lv_draw_box_shadow_dsc_t * d = t->draw_dsc;
+    const int64_t w = (int64_t)lv_area_get_width(area) + 2 * (int64_t)d->spread;
+    const int64_t h = (int64_t)lv_area_get_height(area) + 2 * (int64_t)d->spread;
+    if(w <= 0 || h <= 0 || w > INT32_MAX || h > INT32_MAX || d->radius < 0 || d->width <= 0) return false;
+    *radius = (int32_t)LV_MIN((int64_t)d->radius, LV_MIN(w, h) / 2);
+    const int64_t n = (int64_t)d->width + *radius;
+    /* Native LVGL uses a strict less-than capacity check. */
+    if(n <= 0 || n >= LV_DRAW_SW_SHADOW_CACHE_SIZE) return false;
+    *size = (int32_t)n;
+    return true;
+}
+
+static bool shadow_cache_matches(const lv_draw_sw_shadow_cache_t * e, int32_t size, int32_t radius)
+{
+    return e->cache_size == size && e->cache_r == radius;
+}
+
+static void shadow_cache_copy(lv_draw_sw_shadow_cache_t * dst, const lv_draw_sw_shadow_cache_t * src, int32_t size)
+{
+    lv_memcpy(dst->cache, src->cache, (size_t)size * size);
+    dst->cache_size = src->cache_size;
+    dst->cache_r = src->cache_r;
+}
+
+/* Return true only if a native cache build is needed. A draw can be clipped
+ * away or fail an allocation, so inspect the actual native key afterwards. */
+static bool shadow_cache_prepare(int32_t size, int32_t radius)
+{
+    lv_draw_sw_shadow_cache_t * native = &LV_GLOBAL_DEFAULT()->sw_shadow_cache;
+    if(shadow_cache_matches(native, size, radius)) {
+        g_stats.shadow_native_hits++;
+        return false;
+    }
+    for(unsigned i = 0; i < 2; i++) {
+        if(shadow_cache_matches(&g_shadow_extra[i], size, radius)) {
+            shadow_cache_copy(native, &g_shadow_extra[i], size);
+            g_stats.shadow_extra_hits++;
+            return false;
+        }
+    }
+    return true;
+}
+
+static void shadow_cache_remember(int32_t size, int32_t radius)
+{
+    const lv_draw_sw_shadow_cache_t * native = &LV_GLOBAL_DEFAULT()->sw_shadow_cache;
+    if(!shadow_cache_matches(native, size, radius)) return;
+    shadow_cache_copy(&g_shadow_extra[g_shadow_next], native, size);
+    g_shadow_next ^= 1;
+    g_stats.shadow_extra_builds++;
+}
+#endif
+
 static void profile_draw(lv_draw_ortho_profile_t * p, const lv_draw_task_t * t,
                          lv_layer_t * layer, const lv_area_t * area, const lv_area_t * clip)
 {
     const unsigned kind = profile_kind(t);
     const int64_t start = ortho_now_us();
+#if LV_DRAW_ORTHO_FINAL_OPT
+    int32_t size = 0, radius = 0;
+    const bool remember = shadow_key(t, area, &size, &radius) && shadow_cache_prepare(size, radius);
+#endif
     sw_execute_on(t, layer, area, clip);
+#if LV_DRAW_ORTHO_FINAL_OPT
+    if(remember) shadow_cache_remember(size, radius);
+#endif
     p->us[kind] += (uint64_t)(ortho_now_us() - start);
     p->calls[kind]++;
 }
@@ -800,7 +879,79 @@ typedef struct {
     uint64_t drawn;      /* bytes the renderer wrote, for the stats */
     lv_draw_ortho_profile_t profile;
     uint64_t prep_us, text_lock_us;
+#if LV_DRAW_ORTHO_FINAL_OPT
+    uint32_t occluded;
+    uint64_t occlusion_us;
+#endif
 } tile_work_t;
+
+#if LV_DRAW_ORTHO_FINAL_OPT
+/* Work backwards through the existing painter-ordered tile list. Only
+ * eliminate an entire fill/border/shadow whose clipped affected rectangle
+ * is inside one later, demonstrably opaque fill. No clip splitting:
+ * LVGL may choose different edge rasterization for different clips.
+ * A non-local/unknown operation is a barrier: do not infer occlusion
+ * across masks, layers, images, vector operations or blur. Root RGB565 only.
+ * Retain original tile reach and first-job/readback decisions unchanged.
+ */
+static void prune_hidden(tile_work_t * w, const job_t * jobs, const lv_area_t * tile)
+{
+    const int64_t start = ortho_now_us();
+    w->occluded = 0;
+    int32_t ncover = 0;
+    uint16_t cover[8];
+    const lv_layer_t * layer = jobs[w->active[0]].t->target_layer;
+    if(layer->parent || layer->recolor.alpha || layer->draw_buf->header.cf != LV_COLOR_FORMAT_RGB565) {
+        w->occlusion_us = 0;
+        return;
+    }
+    for(int32_t ai = w->active_count - 1; ai >= 0; ai--) {
+        const job_t * j = &jobs[w->active[ai]];
+        const lv_draw_task_t * t = j->t;
+        const bool candidate = t->type == LV_DRAW_DSC_TYPE_FILL ||
+                               t->type == LV_DRAW_DSC_TYPE_BORDER ||
+                               t->type == LV_DRAW_DSC_TYPE_BOX_SHADOW;
+        const bool local = candidate || t->type == LV_DRAW_DSC_TYPE_LABEL ||
+                           t->type == LV_DRAW_DSC_TYPE_LETTER || t->type == LV_DRAW_DSC_TYPE_ARC ||
+                           t->type == LV_DRAW_DSC_TYPE_LINE || t->type == LV_DRAW_DSC_TYPE_TRIANGLE;
+        if(!local || t->target_layer != layer) {
+            ncover = 0;
+            continue;
+        }
+        /* Keep the original first job, whose opacity controls readback and
+         * which may be the compact gradient initializer. */
+        if(candidate && ai != 0 && ncover > 0) {
+            lv_area_t affected;
+            if(lv_area_intersect(&affected, &j->todo, tile)) {
+                bool hidden = false;
+                for(int32_t k = 0; k < ncover; k++) {
+                    if(covers(&jobs[cover[k]], &affected)) {
+                        hidden = true;
+                        break;
+                    }
+                }
+                if(hidden) {
+                    w->active[ai] = UINT16_MAX;
+                    w->occluded++;
+                    continue;
+                }
+            }
+        }
+        if(t->type == LV_DRAW_DSC_TYPE_FILL && ncover < 8 && t->opa == LV_OPA_COVER) {
+            const lv_draw_fill_dsc_t * d = t->draw_dsc;
+            /* No alpha, gradients, or special blend paths in occluders.
+             * covers() checks clipped geometry and the safe interior cross. */
+            if(d->opa == LV_OPA_COVER && d->grad.dir == LV_GRAD_DIR_NONE)
+                cover[ncover++] = w->active[ai];
+        }
+    }
+    int32_t kept = 0;
+    for(int32_t i = 0; i < w->active_count; i++)
+        if(w->active[i] != UINT16_MAX) w->active[kept++] = w->active[i];
+    w->active_count = kept;
+    w->occlusion_us = (uint64_t)(ortho_now_us() - start);
+}
+#endif
 
 static bool prep_tile(const job_t * jobs, int32_t n, const ortho_t * o, const lv_area_t * whole_tile,
                       uint8_t * mem, size_t mem_size, tile_work_t * w)
@@ -830,6 +981,9 @@ static bool prep_tile(const job_t * jobs, int32_t n, const ortho_t * o, const lv
     }
     if(first < 0) return false;
     const lv_area_t * tile = &reach;
+#if LV_DRAW_ORTHO_FINAL_OPT
+    prune_hidden(w, jobs, tile);
+#endif
 
     lv_layer_t * target = jobs[first].t->target_layer;
     lv_draw_buf_t * nb = target->draw_buf;
@@ -1018,6 +1172,10 @@ static void finish_tile(const ortho_t * o, tile_work_t * w, uint32_t * ticket)
     g_stats.profile_prep_us += w->prep_us;
     g_stats.profile_text_lock_us += w->text_lock_us;
     g_stats.profile_tile_candidates += (uint32_t)(w->n - w->first);
+#if LV_DRAW_ORTHO_FINAL_OPT
+    g_stats.occluded_jobs += w->occluded;
+    g_stats.occlusion_us += w->occlusion_us;
+#endif
 #if LV_DRAW_ORTHO_COMPACT_JOBS
     g_stats.compact_job_tests += (uint32_t)w->n;
     g_stats.compact_job_used += (uint32_t)w->active_count;
