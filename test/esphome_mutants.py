@@ -52,8 +52,11 @@ MUTANTS = {
 # The panel's-own-buffers mode, run with youkorr/lvgl_9.5's mipi_dsi header.
 MUTANTS_FB = {
     "third buffer not given to LVGL": (
-        "    lv_display_set_3rd_draw_buffer(this->disp_, &this->third_);\n",
-        "",
+        "    lv_display_set_3rd_draw_buffer(this->disp_, &this->third_);\n"
+        "    this->panel_fbs_ = 3;\n"
+        "  } else {\n",
+        "    this->panel_fbs_ = 3;\n"
+        "  } else {\n",
     ),
     "a frame shown before it is whole": (
         "    if (lv_display_flush_is_last(disp)) {\n      const auto &fp",
