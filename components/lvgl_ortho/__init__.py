@@ -134,7 +134,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 MATRIX_DEFINES = ("LV_USE_FLOAT", "LV_USE_MATRIX", "LV_DRAW_TRANSFORM_USE_MATRIX")
 
 
-def _force_matrix_defines(cores):
+def _force_matrix_defines():
     """Set the three defines and write lv_conf.h again.
 
     Done AFTER the lvgl component's own to_code, because that is where it
@@ -157,10 +157,9 @@ def _force_matrix_defines(cores):
     # Ortho owns its PPA clients; do not let the stock draw unit compete.
     defines["LV_USE_PPA"] = "0"
     defines["LV_USE_PPA_IMG"] = "0"
-    # Stock LVGL may have no OS support enabled. The second Ortho worker
-    # needs LVGL's FreeRTOS locks, not just a FreeRTOS task of its own.
-    if cores == 2:
-        defines["LV_USE_OS"] = "LV_OS_FREERTOS"
+    # Benchmark-only branch: keep LVGL's OS/locking configuration identical
+    # for one and two Ortho render cores, isolating the worker itself.
+    defines["LV_USE_OS"] = "LV_OS_FREERTOS"
     write_file_if_changed(CORE.relative_src_path(lv.LV_CONF_FILENAME), lv.generate_lv_conf_h())
 
 
@@ -168,7 +167,7 @@ def _force_matrix_defines(cores):
 async def to_code(config):
     from esphome.core import CORE
 
-    _force_matrix_defines(config["cores"])
+    _force_matrix_defines()
 
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
