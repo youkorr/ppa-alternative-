@@ -205,13 +205,19 @@ MUTANTS = {
 # than two blocks, so the four tiles are halves of those.
 CORES_MUTANTS = {
     # The other core's tile handed to it while the PPA still turns it out.
-    "the other core's tile reused mid-turn": ("    wait_ticket(&u->ticket[base + 1]);\n", "", []),
+    "the other core's tile reused mid-turn": ("    wait_ticket(&u->ticket[slot[1]]);\n", "", []),
     # The other core's tile turned out before it has finished painting it.
     "turned out before the other core finished": (
-        "    if(handed) {\n        helper_join();\n        g_stats.tiles_other_core++;\n    }\n    else if(ok[1]) paint_tile(&w[1]);\n"
-        "    if(ok[0]) finish_tile(o, &w[0], &u->ticket[base]);\n    if(ok[1]) finish_tile(o, &w[1], &u->ticket[base + 1]);\n",
-        "    if(ok[0]) finish_tile(o, &w[0], &u->ticket[base]);\n    if(ok[1]) finish_tile(o, &w[1], &u->ticket[base + 1]);\n"
-        "    if(handed) {\n        helper_join();\n        g_stats.tiles_other_core++;\n    }\n    else if(ok[1]) paint_tile(&w[1]);\n", []),
+        "    if(handed) {\n        const int64_t t0 = ortho_now_us();\n        helper_join();\n"
+        "        g_stats.pair_join_us += (uint64_t)(ortho_now_us() - t0);\n        g_stats.pair_joins++;\n"
+        "        g_stats.tiles_other_core++;\n    }\n    else if(ok[1]) paint_tile(&w[1]);\n"
+        "    if(ok[0] && !early) finish_tile(o, &w[0], &u->ticket[slot[0]]);\n"
+        "    if(ok[1]) finish_tile(o, &w[1], &u->ticket[slot[1]]);\n",
+        "    if(ok[1]) finish_tile(o, &w[1], &u->ticket[slot[1]]);\n"
+        "    if(handed) {\n        const int64_t t0 = ortho_now_us();\n        helper_join();\n"
+        "        g_stats.pair_join_us += (uint64_t)(ortho_now_us() - t0);\n        g_stats.pair_joins++;\n"
+        "        g_stats.tiles_other_core++;\n    }\n    else if(ok[1]) paint_tile(&w[1]);\n"
+        "    if(ok[0] && !early) finish_tile(o, &w[0], &u->ticket[slot[0]]);\n", []),
     # Tiles cut from one block all at its start: the cores paint over each other.
     "tiles cut from a block overlapping": (
         "        u->tile[j] = j < want ? tile_aligned(u->tile_alloc[j / per]) + (size_t)(j % per) * bytes : NULL;\n",
@@ -228,8 +234,8 @@ CORES_MUTANTS = {
         "    if(0) {\n        const int32_t h = lv_area_get_height(&box);", []),
     # The pair's first tile drawn into the other core's tile.
     "both cores in one tile": (
-        "    ok[0] = prep_tile(jobs, n, o, &rect[0], u->tile[base], u->tile_bytes, &w[0]);",
-        "    ok[0] = prep_tile(jobs, n, o, &rect[0], u->tile[base + 1], u->tile_bytes, &w[0]);", []),
+        "    ok[0] = prep_tile(jobs, n, o, &rect[0], u->tile[slot[0]], u->tile_bytes, &w[0]);",
+        "    ok[0] = prep_tile(jobs, n, o, &rect[0], u->tile[slot[1]], u->tile_bytes, &w[0]);", []),
 }
 
 # NOT here: the fence before the CPU turns what the PPA declined. The two never

@@ -75,9 +75,25 @@ extern "C" {
  *  Drawn on a turned display, unscaled and opaque, it is a plain row copy. */
 #define LV_DRAW_ORTHO_IMAGE_FLAG_NATIVE LV_IMAGE_FLAGS_USER1
 
+/** Diagnostic operation classes; wall time summed across render workers. */
+enum {
+    ORTHO_PROF_SOLID, ORTHO_PROF_ROUNDED, ORTHO_PROF_GRADIENT,
+    ORTHO_PROF_SHADOW, ORTHO_PROF_BORDER, ORTHO_PROF_TEXT,
+    ORTHO_PROF_ARC, ORTHO_PROF_IMAGE_LAYER, ORTHO_PROF_OTHER,
+    ORTHO_PROF_COUNT
+};
+typedef struct {
+    uint64_t us[ORTHO_PROF_COUNT];
+    uint32_t calls[ORTHO_PROF_COUNT];
+} lv_draw_ortho_profile_t;
+
 /** Counters, so a board can say where its time goes. */
 typedef struct {
     uint32_t fills_direct;     /**< solid fills drawn as native rectangles */
+    lv_draw_ortho_profile_t tile_profile;   /**< LVGL calls inside tiles, merged by owner */
+    lv_draw_ortho_profile_t direct_profile; /**< LVGL calls in the native fill fast path */
+    uint64_t profile_prep_us, profile_finish_us, profile_text_lock_us;
+    uint32_t profile_tile_candidates;       /**< jobs scanned while painting tiles */
     uint32_t pair_early_out;   /**< pairs with owner tile submitted before worker join */
     uint32_t pair_joins;       /**< worker joins */
     uint64_t pair_join_us;    /**< wall time spent joining workers */

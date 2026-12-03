@@ -630,6 +630,38 @@ static void sw_execute_on(const lv_draw_task_t * t, lv_layer_t * layer, const lv
 }
 #endif
 
+/* Profiling is diagnostic only. Never update shared stats from the worker:
+ * each tile accumulates privately, and finish_tile merges after its paint.
+ * The clock is wall time, so preemption and blocking can contribute. */
+static unsigned profile_kind(const lv_draw_task_t * t)
+{
+    switch(t->type) {
+        case LV_DRAW_DSC_TYPE_FILL: {
+            const lv_draw_fill_dsc_t * d = t->draw_dsc;
+            return d->grad.dir != LV_GRAD_DIR_NONE ? ORTHO_PROF_GRADIENT
+                   : d->radius ? ORTHO_PROF_ROUNDED : ORTHO_PROF_SOLID;
+        }
+        case LV_DRAW_DSC_TYPE_BOX_SHADOW: return ORTHO_PROF_SHADOW;
+        case LV_DRAW_DSC_TYPE_BORDER: return ORTHO_PROF_BORDER;
+        case LV_DRAW_DSC_TYPE_LABEL:
+        case LV_DRAW_DSC_TYPE_LETTER: return ORTHO_PROF_TEXT;
+        case LV_DRAW_DSC_TYPE_ARC: return ORTHO_PROF_ARC;
+        case LV_DRAW_DSC_TYPE_IMAGE:
+        case LV_DRAW_DSC_TYPE_LAYER: return ORTHO_PROF_IMAGE_LAYER;
+        default: return ORTHO_PROF_OTHER;
+    }
+}
+
+static void profile_draw(lv_draw_ortho_profile_t * p, const lv_draw_task_t * t,
+                         lv_layer_t * layer, const lv_area_t * area, const lv_area_t * clip)
+{
+    const unsigned kind = profile_kind(t);
+    const int64_t start = ortho_now_us();
+    sw_execute_on(t, layer, area, clip);
+    p->us[kind] += (uint64_t)(ortho_now_us() - start);
+    p->calls[kind]++;
+}
+
 static void tile_layer(lv_layer_t * tl, lv_draw_buf_t * tb, const lv_area_t * area,
                        const lv_layer_t * target)
 {
@@ -753,6 +785,8 @@ typedef struct {
     lv_layer_t * target;
     int32_t px;
     uint64_t drawn;      /* bytes the renderer wrote, for the stats */
+    lv_draw_ortho_profile_t profile;
+    uint64_t prep_us, text_lock_us;
 } tile_work_t;
 
 static bool prep_tile(const job_t * jobs, int32_t n, const ortho_t * o, const lv_area_t * whole_tile,
@@ -761,6 +795,7 @@ static bool prep_tile(const job_t * jobs, int32_t n, const ortho_t * o, const lv
     /* Only the part of the tile the jobs reach: a run of a scroll bar down
      * the right edge and another along the bottom spans the whole screen, and
      * turning the empty middle of it is all cost and no picture. */
+    const int64_t prep_start = ortho_now_us();
     int32_t first = -1;
     lv_area_t reach = {0, 0, -1, -1};
     for(int32_t i = 0; i < n; i++) {
@@ -795,6 +830,8 @@ static bool prep_tile(const job_t * jobs, int32_t n, const ortho_t * o, const lv
     w->target = target;
     w->px = px;
     w->drawn = 0;
+    lv_memzero(&w->profile, sizeof(w->profile));
+    w->text_lock_us = 0;
     ortho_area(o, tile, &w->nat);
 
     /* The tile starts as what is already under it, so blending is right --
@@ -809,6 +846,7 @@ static bool prep_tile(const job_t * jobs, int32_t n, const ortho_t * o, const lv
         g_stats.bytes_read_back += g_stats.bytes_turned - before;
     }
     else g_stats.tiles_unread++;
+    w->prep_us = (uint64_t)(ortho_now_us() - prep_start);
     return true;
 }
 
@@ -839,8 +877,10 @@ static void paint_tile(tile_work_t * w)
         if(lv_area_intersect(&clip, &j->t->clip_area, &w->tile)) {
             const bool text = (j->t->type == LV_DRAW_DSC_TYPE_LABEL || j->t->type == LV_DRAW_DSC_TYPE_LETTER) &&
                               g_unit && g_unit->text_mutex_ready;
+            const int64_t lock_start = text ? ortho_now_us() : 0;
             if(text) lv_mutex_lock(&g_unit->text_mutex);
-            sw_execute_on(j->t, &tl, &j->t->area, &clip);
+            if(text) w->text_lock_us += (uint64_t)(ortho_now_us() - lock_start);
+            profile_draw(&w->profile, j->t, &tl, &j->t->area, &clip);
             if(text) lv_mutex_unlock(&g_unit->text_mutex);
             if(lv_area_intersect(&drawn, &j->todo, &clip))
                 w->drawn += (uint64_t)lv_area_get_size(&drawn) * (uint64_t)w->px;
@@ -850,6 +890,14 @@ static void paint_tile(tile_work_t * w)
 
 static void finish_tile(const ortho_t * o, tile_work_t * w, uint32_t * ticket)
 {
+    const int64_t finish_start = ortho_now_us();
+    g_stats.profile_prep_us += w->prep_us;
+    g_stats.profile_text_lock_us += w->text_lock_us;
+    g_stats.profile_tile_candidates += (uint32_t)(w->n - w->first);
+    for(unsigned k = 0; k < ORTHO_PROF_COUNT; k++) {
+        g_stats.tile_profile.us[k] += w->profile.us[k];
+        g_stats.tile_profile.calls[k] += w->profile.calls[k];
+    }
     lv_draw_buf_t * nb = w->target->draw_buf;
     const lv_color_format_t cf = nb->header.cf;
     g_stats.bytes_drawn += w->drawn;
@@ -861,6 +909,7 @@ static void finish_tile(const ortho_t * o, tile_work_t * w, uint32_t * ticket)
         if(t) *ticket = t;
     }
     g_stats.tiles++;
+    g_stats.profile_finish_us += (uint64_t)(ortho_now_us() - finish_start);
 }
 
 static void draw_tile(const job_t * jobs, int32_t n, const ortho_t * o, const lv_area_t * whole_tile,
@@ -1378,7 +1427,7 @@ static bool try_fill(lv_draw_task_t * t, const ortho_t * o, const lv_area_t * to
                     continue;
                 }
             }
-            sw_execute_on(t, target, &area, &parts[i]);
+            profile_draw(&g_stats.direct_profile, t, target, &area, &parts[i]);
         }
     }
     g_stats.fills_direct++;

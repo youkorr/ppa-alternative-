@@ -614,6 +614,25 @@ void LvglOrtho::loop() {
                (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
                (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
                (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+      if (st->tiles || st->fills_direct) {
+        static const char *const names[ORTHO_PROF_COUNT] = {
+            "solid", "rounded", "gradient", "shadow", "border", "text", "arc", "image_layer", "other"};
+        ESP_LOGI(TAG, "  LVGL profile: os=%d tiles=%u jobs=%u tile_candidates=%u renders=%u",
+                 (int) LV_USE_OS, (unsigned) st->tiles, (unsigned) st->tasks_general,
+                 (unsigned) st->profile_tile_candidates, (unsigned) this->renders_);
+        for (unsigned k = 0; k < ORTHO_PROF_COUNT; k++) {
+          const auto &tile = st->tile_profile;
+          const auto &direct = st->direct_profile;
+          if (tile.calls[k] || direct.calls[k]) {
+            ESP_LOGI(TAG, "    LVGL %s: tile_calls=%u tile_ms=%.2f direct_calls=%u direct_ms=%.2f",
+                     names[k], (unsigned) tile.calls[k], tile.us[k] / 1000.0,
+                     (unsigned) direct.calls[k], direct.us[k] / 1000.0);
+          }
+        }
+        ESP_LOGI(TAG, "    LVGL stages: prep_ms=%.2f finish_ms=%.2f text_lock_ms=%.2f wait_ppa_ms=%.2f",
+                 st->profile_prep_us / 1000.0, st->profile_finish_us / 1000.0,
+                 st->profile_text_lock_us / 1000.0, st->wait_us / 1000.0);
+      }
       lv_draw_ortho_reset_stats();
     }
     this->last_report_ = now;

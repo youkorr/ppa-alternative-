@@ -1,0 +1,7 @@
+# LVGL 9.6 profiling (experimental only)
+
+Hypotheses: 64 KiB tiles can repeat LVGL's gradient, rounded-mask, shadow and glyph setup; forcing LV_USE_OS changes LVGL's SW unit and synchronization. LVGL v9.6.0 shadow cache defaults to zero and uses shared global state, so this experiment does not enable it. Ortho retains its PPA ownership; stock PPA is disabled in all three variants. No production PR changes.
+
+Each 3-minute fixture keeps the same dashboard, 33ms request interval, 360MHz CPU, 200MHz PSRAM, one tile block, two 64KiB tiles, native DSI PR #23332. Mono-none versus mono-freertos isolates LVGL OS setting. Dual-freertos can then quantify worker changes. Diagnostic timing uses wall-clock microseconds, sums per-worker durations and includes preemption; not CPU cycles. Direct and tile LVGL calls are reported separately. Other LVGL work outside Ortho is not counted. Prep/finish and PPA wait overlap, not additive. Counters are local to the tile until the owner merges them after its paint; no extra tile allocation or shared worker writes. The instrumentation adds some stack, static stats and timing overhead, so compare instrumented runs, not absolute performance against uninstrumented baselines.
+
+Use same ESPHome dev commit and network; exclude warmup. If profile shows shadow/gradient dominance, optimize targeted LVGL preparation without changing pixels; do not activate global cache under parallel rendering without synchronization and pixel-exact tests.

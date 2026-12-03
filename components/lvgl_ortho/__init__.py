@@ -60,6 +60,7 @@ CONFIG_SCHEMA = cv.All(
             # Off by default: it takes up to three more tiles of internal RAM
             # and the other core's time. Compare with lvgl_bench first.
             cv.Optional("cores", default=1): cv.int_range(min=1, max=2),
+            cv.Optional("benchmark_lvgl_no_os", default=False): cv.boolean,
             cv.Optional("tile_pool_blocks", default=4): cv.int_range(min=1, max=4),
             cv.Optional("pipeline_tiles", default=4): cv.one_of(2, 4, int=True),
             cv.Optional("pair_min_pixels", default=8192): cv.int_range(min=0, max=16777216),
@@ -99,6 +100,8 @@ def _the_display(full_config, config):
 
 
 def _final_validate(config):
+    if config["benchmark_lvgl_no_os"] and config["cores"] != 1:
+        raise cv.Invalid("benchmark_lvgl_no_os requires cores: 1")
     full = fv.full_config.get()
     blocks = _lvgl_blocks(full)
     if len(blocks) != 1:
@@ -134,7 +137,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 MATRIX_DEFINES = ("LV_USE_FLOAT", "LV_USE_MATRIX", "LV_DRAW_TRANSFORM_USE_MATRIX")
 
 
-def _force_matrix_defines():
+def _force_matrix_defines(no_os):
     """Set the three defines and write lv_conf.h again.
 
     Done AFTER the lvgl component's own to_code, because that is where it
@@ -157,9 +160,9 @@ def _force_matrix_defines():
     # Ortho owns its PPA clients; do not let the stock draw unit compete.
     defines["LV_USE_PPA"] = "0"
     defines["LV_USE_PPA_IMG"] = "0"
-    # Benchmark-only branch: keep LVGL's OS/locking configuration identical
-    # for one and two Ortho render cores, isolating the worker itself.
-    defines["LV_USE_OS"] = "LV_OS_FREERTOS"
+    # Diagnostic branch only: compare LVGL's synchronous software draw unit
+    # with its FreeRTOS-backed configuration without changing PPA ownership.
+    defines["LV_USE_OS"] = "LV_OS_NONE" if no_os else "LV_OS_FREERTOS"
     write_file_if_changed(CORE.relative_src_path(lv.LV_CONF_FILENAME), lv.generate_lv_conf_h())
 
 
@@ -167,7 +170,7 @@ def _force_matrix_defines():
 async def to_code(config):
     from esphome.core import CORE
 
-    _force_matrix_defines()
+    _force_matrix_defines(config["benchmark_lvgl_no_os"])
 
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
