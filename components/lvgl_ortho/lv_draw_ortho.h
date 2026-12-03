@@ -47,6 +47,13 @@ extern "C" {
 
 #if LV_USE_DRAW_ORTHO
 
+#ifndef LV_DRAW_ORTHO_COMPACT_JOBS
+#define LV_DRAW_ORTHO_COMPACT_JOBS 0
+#endif
+#ifndef LV_DRAW_ORTHO_COMPACT_GRADIENT
+#define LV_DRAW_ORTHO_COMPACT_GRADIENT 0
+#endif
+
 #if !LV_DRAW_TRANSFORM_USE_MATRIX
 #error "lv_draw_ortho needs LV_DRAW_TRANSFORM_USE_MATRIX 1 (and so LV_USE_MATRIX and LV_USE_FLOAT)"
 #endif
@@ -93,7 +100,10 @@ typedef struct {
     lv_draw_ortho_profile_t tile_profile;   /**< LVGL calls inside tiles, merged by owner */
     lv_draw_ortho_profile_t direct_profile; /**< LVGL calls in the native fill fast path */
     uint64_t profile_prep_us, profile_finish_us, profile_text_lock_us;
-    uint32_t profile_tile_candidates;       /**< jobs scanned while painting tiles */
+    uint32_t profile_tile_candidates;       /**< original candidate span before compaction */
+    uint32_t compact_job_tests, compact_job_used;
+    uint32_t compact_grad_hits, compact_grad_builds;
+    uint64_t compact_grad_pixels, compact_grad_us;
     uint32_t pair_early_out;   /**< pairs with owner tile submitted before worker join */
     uint32_t pair_joins;       /**< worker joins */
     uint64_t pair_join_us;    /**< wall time spent joining workers */

@@ -629,6 +629,13 @@ void LvglOrtho::loop() {
                      (unsigned) direct.calls[k], direct.us[k] / 1000.0);
           }
         }
+        if (LV_DRAW_ORTHO_COMPACT_JOBS)
+          ESP_LOGI(TAG, "    Compact jobs: tested=%u active=%u avoided_rescan=%u", (unsigned) st->compact_job_tests,
+                   (unsigned) st->compact_job_used, (unsigned) st->profile_tile_candidates);
+        if (LV_DRAW_ORTHO_COMPACT_GRADIENT)
+          ESP_LOGI(TAG, "    Compact gradient: hits=%u builds=%u pixels=%u time_ms=%.2f SRAM_table=4096",
+                   (unsigned) st->compact_grad_hits, (unsigned) st->compact_grad_builds,
+                   (unsigned) st->compact_grad_pixels, st->compact_grad_us / 1000.0);
         ESP_LOGI(TAG, "    LVGL stages: prep_ms=%.2f finish_ms=%.2f text_lock_ms=%.2f wait_ppa_ms=%.2f",
                  st->profile_prep_us / 1000.0, st->profile_finish_us / 1000.0,
                  st->profile_text_lock_us / 1000.0, st->wait_us / 1000.0);

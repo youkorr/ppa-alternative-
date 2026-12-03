@@ -2880,6 +2880,34 @@ static void check_fake_ppa_against_the_board(void)
     }
 }
 
+#if LV_DRAW_ORTHO_COMPACT_GRADIENT
+static uint32_t compact_test_color;
+static void scene_compact_gradient(lv_obj_t * scr)
+{
+    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(scr, 0, 0);
+    lv_obj_set_style_bg_color(scr, lv_color_hex(compact_test_color), 0);
+    lv_obj_set_style_bg_grad_color(scr, lv_color_hex(0x89abcd), 0);
+    lv_obj_set_style_bg_grad_dir(scr, LV_GRAD_DIR_VER, 0);
+}
+
+static void check_compact_gradient(void)
+{
+    compact_test_color = 0x123456;
+    check_scene("compact gradient", 201, 199, LV_COLOR_FORMAT_RGB565, LV_DISPLAY_ROTATION_180, scene_compact_gradient);
+    g_cases++;
+    if(lv_draw_ortho_get_stats()->compact_grad_hits == 0) {
+        g_failures++;
+        printf("  FAIL  compact gradient did not reuse its table\n");
+    }
+    else printf("  ok    compact gradient reused its table\n");
+    compact_test_color = 0x765432;
+    check_scene("compact gradient changed color", 201, 199, LV_COLOR_FORMAT_RGB565, LV_DISPLAY_ROTATION_180, scene_compact_gradient);
+    check_scene("compact gradient odd size", 151, 199, LV_COLOR_FORMAT_RGB565, LV_DISPLAY_ROTATION_90, scene_compact_gradient);
+    check_scene("compact gradient RGB8888 fallback", 151, 199, LV_COLOR_FORMAT_XRGB8888, LV_DISPLAY_ROTATION_270, scene_compact_gradient);
+}
+#endif
+
 int main(int argc, char ** argv)
 {
     bool run_bench = argc > 1 && strcmp(argv[1], "--bench") == 0;
@@ -2949,6 +2977,9 @@ int main(int argc, char ** argv)
         }
     }
 
+#if LV_DRAW_ORTHO_COMPACT_GRADIENT
+    check_compact_gradient();
+#endif
     check_image_caches();
     check_flashes();
     check_all_cards();
