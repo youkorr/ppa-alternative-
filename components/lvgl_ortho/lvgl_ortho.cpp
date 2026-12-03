@@ -141,6 +141,13 @@ void LvglOrtho::setup() {
       ESP_LOGW(TAG, "cores: 2 refused (LVGL built without an OS, or no internal RAM for the tile): one core draws");
   }
   if (!this->use_panel_buffers_()) {
+#ifdef USE_LVGL_ORTHO_NATIVE_DSI
+    if (this->native_dsi_ != nullptr) {
+      ESP_LOGE(TAG, "Requested native DSI triple buffering is unavailable");
+      this->mark_failed();
+      return;
+    }
+#endif
     const size_t size = ((size_t) this->stride_ * this->height_ + LINE - 1) & ~(LINE - 1);
     this->buf_ = (uint8_t *) heap_caps_aligned_alloc(LINE, size, MALLOC_CAP_SPIRAM);
     if (this->buf_ == nullptr) {
@@ -195,11 +202,33 @@ void LvglOrtho::setup() {
                                                                      : "left to LVGL (could not be taken)");
   } else {
     ESP_LOGI(TAG, "...into a buffer of its own, copied to the display. For no copy at all, use youkorr/lvgl_9.5's "
-                  "mipi_dsi with framebuffers: 3");
+                  "mipi_dsi with framebuffers: 3 or PR #23332 with native_dsi: true");
   }
 }
 
 bool LvglOrtho::use_panel_buffers_() {
+#ifdef USE_LVGL_ORTHO_NATIVE_DSI
+  if (this->native_dsi_ != nullptr) {
+    auto *panel = this->native_dsi_;
+    if (panel->is_failed() || !panel->supports_native_presentation(true) || panel->get_num_framebuffers() != 3 ||
+        panel->get_native_width() != this->width_ || panel->get_native_height() != this->height_)
+      return false;
+    void *fb0 = panel->get_framebuffer(0);
+    void *fb1 = panel->get_framebuffer(1);
+    void *fb2 = panel->get_framebuffer(2);
+    if (fb0 == nullptr || fb1 == nullptr || fb2 == nullptr)
+      return false;
+    const size_t size = (size_t) this->stride_ * this->height_;
+    // Buffer zero starts in scan-out. Start rendering into buffer one instead.
+    lv_display_set_buffers_with_stride(this->disp_, fb1, fb2, size, this->stride_, LV_DISPLAY_RENDER_MODE_DIRECT);
+    lv_draw_buf_init(&this->third_, this->width_, this->height_, lv_display_get_color_format(this->disp_),
+                     this->stride_, fb0, size);
+    lv_display_set_3rd_draw_buffer(this->disp_, &this->third_);
+    this->panel_fbs_ = 3;
+    ESP_LOGI(TAG, "Native DSI framebuffer API (PR #23332), three buffers, deferred fence");
+    return true;
+  }
+#endif
 #if LVGL_ORTHO_FAST_PRESENT
   // The panel's own scan-out buffers, as youkorr/lvgl_9.5's mipi_dsi
   // publishes them. LVGL renders straight into one while the panel shows
@@ -278,6 +307,25 @@ void LvglOrtho::render_start_cb_(lv_event_t *e) {
 
 void LvglOrtho::flush_cb_(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
   (void) px_map;  // the buffer is ours and already in the panel's orientation
+#ifdef USE_LVGL_ORTHO_NATIVE_DSI
+  if (g_self != nullptr && g_self->native_dsi_ != nullptr && g_self->panel_fbs_ > 0) {
+    if (lv_display_flush_is_last(disp) && !g_self->native_present_failed_) {
+      const uint32_t start = micros();
+      if (!g_self->native_dsi_->present_framebuffer(px_map, true)) {
+        g_self->native_present_failed_ = true;
+        g_self->ready_ = false;
+        ESP_LOGE(TAG, "Native framebuffer presentation failed; stopping LVGL refreshes");
+        lv_display_enable_invalidation(disp, false);
+      } else {
+        g_self->native_present_us_ += micros() - start;
+        g_self->native_present_count_++;
+        g_self->presents_++;
+      }
+    }
+    lv_display_flush_ready(disp);
+    return;
+  }
+#endif
 #if LVGL_ORTHO_FAST_PRESENT
   if (g_self != nullptr && g_self->panel_fbs_ > 0) {
     // LVGL drew into one of the panel's own buffers. Once the whole frame is
@@ -487,6 +535,13 @@ void LvglOrtho::loop() {
       ESP_LOGI(TAG, "Last %.0fs: %.1f video frames/s (%.1f ms each), %.1f screens/s shown, %.0f panel rows/s copied (%.1f ms/s)",
                s, this->video_frames_ / s, this->video_frames_ ? this->video_us_ / 1000.0f / this->video_frames_ : 0.0f,
                this->presents_ / s, this->flush_rows_ / s, this->flush_us_ / 1000.0f / s);
+#ifdef USE_LVGL_ORTHO_NATIVE_DSI
+      if (this->native_present_count_ > 0) {
+        ESP_LOGI(TAG, "  native DSI present: %.2f ms/frame, %.1f ms/s, %u successful presents",
+                 this->native_present_us_ / 1000.0f / this->native_present_count_,
+                 this->native_present_us_ / 1000.0f / s, (unsigned) this->native_present_count_);
+      }
+#endif
       // How much of the turning the PPA did, and how often the CPU had to
       // wait for it: near 100% and few waits is the PPA working for nothing.
       const lv_draw_ortho_stats_t *st = lv_draw_ortho_get_stats();
@@ -557,6 +612,9 @@ void LvglOrtho::loop() {
       lv_draw_ortho_reset_stats();
     }
     this->last_report_ = now;
+#ifdef USE_LVGL_ORTHO_NATIVE_DSI
+    this->native_present_us_ = this->native_present_count_ = 0;
+#endif
     this->video_us_ = this->video_frames_ = this->flush_us_ = this->flush_rows_ = this->presents_ = this->renders_ = 0;
   }
 }
