@@ -125,6 +125,7 @@ static uint8_t * reference(int32_t nw, int32_t nh, lv_color_format_t cf, lv_disp
 static uint32_t color = 0x123456;
 static bool opaque = true;
 static bool vertical = true;
+static bool gradient_only = false;
 
 static void build(lv_obj_t * scr)
 {
@@ -134,6 +135,7 @@ static void build(lv_obj_t * scr)
     lv_obj_set_style_bg_grad_dir(scr, vertical ? LV_GRAD_DIR_VER : LV_GRAD_DIR_HOR, 0);
     lv_obj_set_style_radius(scr, 0, 0);
     lv_obj_set_style_pad_all(scr, 0, 0);
+    if(gradient_only) return;
     for(int i = 0; i < 4; i++) {
         lv_obj_t * card = lv_obj_create(scr);
         lv_obj_set_size(card, 83, 67);
@@ -152,7 +154,10 @@ static void build(lv_obj_t * scr)
 
 static int check(lv_display_rotation_t rot, lv_color_format_t cf, bool batch)
 {
-    const int32_t nw = 257, nh = 249;
+    /* A 257x249 RGB565 scene fits in a single 128 KiB tile when
+     * no PPA is installed. Exercise cache reuse separately on a larger
+     * pure gradient, without changing the existing dashboard cases. */
+    const int32_t nw = gradient_only ? 337 : 257, nh = 249;
     uint8_t * want = reference(nw, nh, cf, rot, build);
     screen_t * nat = make_screen(nw, nh, cf, rot, true, false);
     lv_display_set_default(nat->disp);
@@ -176,8 +181,16 @@ static int check(lv_display_rotation_t rot, lv_color_format_t cf, bool batch)
     fail |= st->compact_job_used == 0 || st->compact_job_used > st->compact_job_tests;
 #endif
 #if LV_DRAW_ORTHO_COMPACT_GRADIENT
-    if(cf == LV_COLOR_FORMAT_RGB565 && opaque && vertical && batch)
-        fail |= st->compact_grad_hits == 0;
+    if(cf == LV_COLOR_FORMAT_RGB565 && opaque && vertical && batch) {
+        fail |= st->compact_grad_pixels == 0;
+        fail |= st->compact_grad_hits + st->compact_grad_builds == 0;
+        if(gradient_only) {
+            /* This fixture exceeds the full tile, even without PPA.
+             * Require a fresh build and subsequent reuse, not merely
+             * a pixel comparison that never exercised the cache. */
+            fail |= st->tiles < 2 || st->compact_grad_hits == 0 || st->compact_grad_builds == 0;
+        }
+    }
     else if(cf != LV_COLOR_FORMAT_RGB565 || !opaque || !vertical)
         fail |= st->compact_grad_pixels != 0;
 #endif
@@ -206,6 +219,13 @@ int main(int argc, char ** argv)
         fail |= check((lv_display_rotation_t)rot, LV_COLOR_FORMAT_RGB565, true);
         vertical = true;
         fail |= check((lv_display_rotation_t)rot, LV_COLOR_FORMAT_RGB565, false);
+    }
+    gradient_only = true;
+    for(int rot = LV_DISPLAY_ROTATION_90; rot <= LV_DISPLAY_ROTATION_270; rot++) {
+        color ^= 0x13579b;
+        fail |= check((lv_display_rotation_t)rot, LV_COLOR_FORMAT_RGB565, true);
+        color ^= 0x2468ac;
+        fail |= check((lv_display_rotation_t)rot, LV_COLOR_FORMAT_RGB565, true);
     }
     if(dual) lv_draw_ortho_set_cores(1);
     return fail ? 1 : 0;

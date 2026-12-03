@@ -177,6 +177,9 @@ esp32:
   cpu_frequency: 360MHz
   framework:
     type: esp-idf
+    # Legacy esp_video/esp_ipa fixture uses the IDF 5.x built-in json.
+    # Keep its documented 5.5.6 baseline; this is not an IDF 6 camera test.
+    version: 5.5.6
     advanced:
       enable_idf_experimental_features: true
 
