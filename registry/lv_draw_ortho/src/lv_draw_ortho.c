@@ -15,6 +15,12 @@
 #if LV_USE_DRAW_ORTHO
 
 #include "lvgl_private.h"
+#if LV_DRAW_ORTHO_COMPACT_GRADIENT
+#if LVGL_VERSION_MAJOR != 9 || LVGL_VERSION_MINOR != 6 || LV_USE_OS != LV_OS_NONE || !LV_DRAW_SW_COMPLEX
+#error "Compact gradient requires LVGL 9.6 synchronous software drawing"
+#endif
+#include "src/draw/sw/lv_draw_sw_grad.h"
+#endif
 #include <math.h>
 #include <string.h>
 #if defined(ESP_PLATFORM)
@@ -634,6 +640,9 @@ static void tile_layer(lv_layer_t *tl, lv_draw_buf_t *tb, const lv_area_t *area,
 #ifndef LV_DRAW_ORTHO_MAX_BATCH
 #define LV_DRAW_ORTHO_MAX_BATCH (64)
 #endif
+#if LV_DRAW_ORTHO_COMPACT_JOBS && LV_DRAW_ORTHO_MAX_BATCH > 65535
+#error "Compact job indices require at most 65535 jobs"
+#endif
 
 struct _job_t {
   lv_draw_task_t *t;
@@ -734,6 +743,10 @@ static bool job_touches(const job_t *j, const lv_area_t *tile) {
 typedef struct {
   const job_t *jobs;
   int32_t n, first;
+#if LV_DRAW_ORTHO_COMPACT_JOBS
+  int32_t active_count;
+  uint16_t active[LV_DRAW_ORTHO_MAX_BATCH];
+#endif
   lv_area_t tile; /* upright: the part the jobs reach */
   lv_area_t nat;
   lv_draw_buf_t tb;
@@ -749,10 +762,16 @@ static bool prep_tile(const job_t *jobs, int32_t n, const ortho_t *o, const lv_a
    * turning the empty middle of it is all cost and no picture. */
   int32_t first = -1;
   lv_area_t reach = {0, 0, -1, -1};
+#if LV_DRAW_ORTHO_COMPACT_JOBS
+  w->active_count = 0;
+#endif
   for (int32_t i = 0; i < n; i++) {
     lv_area_t a;
     if (!job_touches(&jobs[i], whole_tile))
       continue;
+#if LV_DRAW_ORTHO_COMPACT_JOBS
+    w->active[w->active_count++] = (uint16_t) i;
+#endif
     lv_area_intersect(&a, &jobs[i].todo, whole_tile);
     if (first < 0) {
       first = i;
@@ -799,7 +818,93 @@ static bool prep_tile(const job_t *jobs, int32_t n, const ortho_t *o, const lv_a
   return true;
 }
 
-/* No globals of this file in here but the text mutex: it may run on the
+#if LV_DRAW_ORTHO_COMPACT_GRADIENT
+/* Cache colors, NOT pixels. A vertical 1024x600 RGB565 background needs
+ * 1200 bytes of colors rather than 1228800 bytes of pixels.
+ * A single bounded SRAM table, no frame-loop allocation, no PSRAM reads.
+ * Match all relevant values, never cache a widget pointer.
+ * Preserve LVGL 9.6 interpolation and 565 conversion exactly. */
+#define COMPACT_GRAD_ROWS 2048
+typedef struct {
+    int32_t rows;
+    uint8_t count;
+    uint8_t stops[LV_GRADIENT_MAX_STOPS][4];
+} compact_grad_key_t;
+static compact_grad_key_t g_grad_key;
+static uint16_t g_grad_rows[COMPACT_GRAD_ROWS];
+
+static bool compact_gradient(tile_work_t * w, const job_t * j)
+{
+    const lv_draw_task_t * t = j->t;
+    if(t->type != LV_DRAW_DSC_TYPE_FILL || w->tb.header.cf != LV_COLOR_FORMAT_RGB565 ||
+       w->target->parent != NULL || w->target->recolor.alpha != 0) return false;
+    const lv_draw_fill_dsc_t * d = t->draw_dsc;
+    if(d->grad.dir != LV_GRAD_DIR_VER || d->radius != 0 ||
+       d->opa != LV_OPA_COVER || t->opa != LV_OPA_COVER || !covers(j, &w->tile)) return false;
+    compact_grad_key_t key;
+    lv_memzero(&key, sizeof(key));
+    key.rows = lv_area_get_height(&t->area);
+    key.count = d->grad.stops_count;
+    const int32_t offset = w->tile.y1 - t->area.y1;
+    const int32_t width = lv_area_get_width(&w->tile);
+    const int32_t height = lv_area_get_height(&w->tile);
+    if(key.rows <= 0 || key.rows > COMPACT_GRAD_ROWS || key.count == 0 ||
+       key.count > LV_GRADIENT_MAX_STOPS || offset < 0 || width <= 0 || height <= 0 ||
+       height > key.rows - offset || (size_t)width * 2 > w->tb.header.stride ||
+       (w->tb.header.stride & 1u) || ((uintptr_t)w->tb.data & 1u)) return false;
+    for(unsigned i = 0; i < key.count; i++) {
+        const lv_grad_stop_t * s = &d->grad.stops[i];
+        if(s->opa != LV_OPA_COVER || (i && s->frac < key.stops[i-1][3])) return false;
+        key.stops[i][0] = s->color.red;
+        key.stops[i][1] = s->color.green;
+        key.stops[i][2] = s->color.blue;
+        key.stops[i][3] = s->frac;
+    }
+    if(lv_memcmp(&key, &g_grad_key, sizeof(key)) == 0) {
+        g_stats.compact_grad_hits++;
+    }
+    else {
+        /* Publish key only after a fully computed table. If any row is
+         * unsupported, invalidate and fall through to ordinary LVGL. */
+        g_grad_key.rows = 0;
+        for(int32_t iy = 0; iy < key.rows; iy++) {
+            lv_color_t color;
+            lv_opa_t opa;
+            lv_draw_sw_grad_color_calculate(&d->grad, key.rows, iy, &color, &opa);
+            if(opa < LV_OPA_MAX) return false;
+            g_grad_rows[iy] = lv_color_to_u16(color);
+        }
+        lv_memcpy(&g_grad_key, &key, sizeof(key));
+        g_stats.compact_grad_builds++;
+    }
+    for(int32_t iy = 0; iy < height; iy++) {
+        uint16_t * dest = (uint16_t *)(w->tb.data + (size_t)iy * w->tb.header.stride);
+        const uint16_t rgb = g_grad_rows[offset + iy];
+        const uint32_t pair = (uint32_t)rgb | ((uint32_t)rgb << 16);
+        int32_t left = width;
+        /* Align word writes; fixed-size memcpy is safe for aliasing and
+         * compiles to a store on aligned targets. No read of old pixels. */
+        if(((uintptr_t)dest & 3u) && left) {
+            *dest++ = rgb;
+            left--;
+        }
+        while(left >= 8) {
+            memcpy(dest, &pair, 4);
+            memcpy(dest + 2, &pair, 4);
+            memcpy(dest + 4, &pair, 4);
+            memcpy(dest + 6, &pair, 4);
+            dest += 8;
+            left -= 8;
+        }
+        while(left-- > 0) *dest++ = rgb;
+    }
+    g_stats.compact_grad_pixels += (uint64_t)width * height;
+    return true;
+}
+#endif
+
+/* No globals of this file in here but the text mutex (and optional
+ * synchronous-only gradient table): it may run on the
  * other core.
  *
  * A text draw is whole under that mutex, from the font being asked for a
@@ -818,17 +923,29 @@ static bool prep_tile(const job_t *jobs, int32_t n, const ortho_t *o, const lv_a
 static void paint_tile(tile_work_t *w) {
   lv_layer_t tl;
   tile_layer(&tl, &w->tb, &w->tile, w->target);
+#if LV_DRAW_ORTHO_COMPACT_JOBS
+  /* The union of accepted intersections contains each of them and is a
+   * subset of whole_tile. The same ordered jobs remain relevant. */
+  for (int32_t ai = 0; ai < w->active_count; ai++) {
+    const int32_t i = w->active[ai];
+    lv_area_t clip, drawn;
+    const job_t *j = &w->jobs[i];
+#else
   for (int32_t i = w->first; i < w->n; i++) {
     lv_area_t clip, drawn;
     const job_t *j = &w->jobs[i];
     if (!job_touches(j, &w->tile))
       continue;
+#endif
     if (lv_area_intersect(&clip, &j->t->clip_area, &w->tile)) {
       const bool text = (j->t->type == LV_DRAW_DSC_TYPE_LABEL || j->t->type == LV_DRAW_DSC_TYPE_LETTER) && g_unit &&
                         g_unit->text_mutex_ready;
       if (text)
         lv_mutex_lock(&g_unit->text_mutex);
-      sw_execute_on(j->t, &tl, &j->t->area, &clip);
+#if LV_DRAW_ORTHO_COMPACT_GRADIENT
+      if (i != w->first || !compact_gradient(w, j))
+#endif
+        sw_execute_on(j->t, &tl, &j->t->area, &clip);
       if (text)
         lv_mutex_unlock(&g_unit->text_mutex);
       if (lv_area_intersect(&drawn, &j->todo, &clip))
@@ -841,6 +958,10 @@ static void finish_tile(const ortho_t *o, tile_work_t *w, uint32_t *ticket) {
   lv_draw_buf_t *nb = w->target->draw_buf;
   const lv_color_format_t cf = nb->header.cf;
   g_stats.bytes_drawn += w->drawn;
+#if LV_DRAW_ORTHO_COMPACT_JOBS
+  g_stats.compact_job_tests += (uint32_t) w->n;
+  g_stats.compact_job_used += (uint32_t) w->active_count;
+#endif
   lv_area_t parts[4];
   const int32_t np = outside_window(w->target, &w->nat, parts);
   for (int32_t i = 0; i < np; i++) {

@@ -57,8 +57,31 @@ jobs:
         with:
           name: lv_draw_ortho-package-${{ matrix.idf }}
           path: /tmp/dist/
+  standalone-pixels:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lvgl: v9.5.0
+            flags: "-O2 -g"
+            args: ""
+          - lvgl: v9.6.0
+            flags: "-O2 -g -DLV_DRAW_ORTHO_COMPACT_GRADIENT=1 -DLV_DRAW_SW_SHADOW_CACHE_SIZE=48"
+            args: ""
+          - lvgl: v9.6.0
+            flags: "-O2 -g -DLV_USE_OS=1"
+            args: "--cores"
+    steps:
+      - uses: actions/checkout@v4
+      - run: git clone --depth 1 -b ${{ matrix.lvgl }} https://github.com/lvgl/lvgl /tmp/lvgl
+      - name: Compare standalone RC source with stock LVGL
+        run: |
+          make -C test -j4 LVGL=/tmp/lvgl BUILD=build-standalone CFLAGS="${{ matrix.flags }}" build-standalone/standalone_test
+          test/build-standalone/standalone_test ${{ matrix.args }}
   upload:
-    needs: build
+    needs: [build, standalone-pixels]
     if: github.event_name == 'workflow_dispatch' && inputs.upload != 'no'
     runs-on: ubuntu-24.04
     container: espressif/idf:v6.1.1

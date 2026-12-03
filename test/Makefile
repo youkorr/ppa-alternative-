@@ -96,3 +96,9 @@ clean:
 	rm -rf $(BUILD)
 
 .PHONY: all run bench clean
+
+# Compile the actual independently staged registry sources. No video or
+# simulated PPA source linked; separate from ESPHome's renderer tests.
+REGISTRY_SRC := ../registry/lv_draw_ortho/src
+$(BUILD)/standalone_test: $(SRC)/.patched standalone.c $(REGISTRY_SRC)/lv_draw_ortho.c $(REGISTRY_SRC)/lv_draw_ortho.h lv_conf.h $(BUILD)/lvgl.a
+	$(CC) $(CFLAGS) -DLV_CONF_INCLUDE_SIMPLE -I. -I$(SRC) -I$(REGISTRY_SRC) -Wall -Wextra -Wno-unused-parameter standalone.c $(REGISTRY_SRC)/lv_draw_ortho.c $(BUILD)/lvgl.a -lm -lpthread -o $@

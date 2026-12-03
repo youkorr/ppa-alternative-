@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 youkorr
 # Part of ppa-alternative: https://github.com/youkorr/ppa-alternative-
-version: "0.3.0-rc.1"
+version: "0.3.0-rc.2"
 description: >-
   LVGL draw unit that draws a rotated display in the panel's own orientation:
   tiles turned by the ESP32-P4's PPA while the next ones are drawn, plain
@@ -12,7 +12,7 @@ url: https://github.com/youkorr/ppa-alternative-
 repository: https://github.com/youkorr/ppa-alternative-.git
 repository_info:
   path: registry/lv_draw_ortho
-documentation: https://github.com/youkorr/ppa-alternative-/tree/main/registry/lv_draw_ortho
+documentation: https://github.com/youkorr/ppa-alternative-/tree/release/ortho-v0.3.0-rc2/registry/lv_draw_ortho
 issues: https://github.com/youkorr/ppa-alternative-/issues
 license: MIT
 tags:

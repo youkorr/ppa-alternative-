@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0-rc.2 (unpublished standalone candidate)
+
+* Reuse the ordered tile job list prepared during the intersection pass.
+* Add opt-in compact RGB565 vertical gradients for LVGL 9.6 / LV_OS_NONE.
+* Keep the RC1 low-memory boot policy, legacy default pool and 128 KiB allocation block.
+* Keep existing DMA, PPA and worker ownership/failure contracts intact.
+* Do not import the PSRAM pixel cache, multi-shape shadow cache, additional
+  occlusion pass, larger tiles, experimental timing profiles or native DSI glue.
+* Add host checks compiled against the actual standalone source, not the
+  external ESPHome renderer. Record native-path measurements separately.
+* No stable registry upload or official PR update.
+
 ## 0.3.0-rc.1 (unpublished standalone candidate)
 
 * Port the experimental v0.3 boot-time policy to the safety-hardened standalone candidate:

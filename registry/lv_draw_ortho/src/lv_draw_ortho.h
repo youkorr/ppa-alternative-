@@ -49,6 +49,15 @@ extern "C" {
 
 #if LV_USE_DRAW_ORTHO
 
+/* Ordered tile jobs are independent of LVGL's OS mode. The compact gradient
+ * is optional: enable only with LVGL 9.6, LV_OS_NONE and one render context. */
+#ifndef LV_DRAW_ORTHO_COMPACT_JOBS
+#define LV_DRAW_ORTHO_COMPACT_JOBS 1
+#endif
+#ifndef LV_DRAW_ORTHO_COMPACT_GRADIENT
+#define LV_DRAW_ORTHO_COMPACT_GRADIENT 0
+#endif
+
 #if !LV_DRAW_TRANSFORM_USE_MATRIX
 #error "lv_draw_ortho needs LV_DRAW_TRANSFORM_USE_MATRIX 1 (and so LV_USE_MATRIX and LV_USE_FLOAT)"
 #endif
@@ -80,6 +89,9 @@ extern "C" {
 /** Counters, so a board can say where its time goes. */
 typedef struct {
   uint32_t fills_direct;          /**< solid fills drawn as native rectangles */
+  uint32_t compact_job_tests, compact_job_used; /**< prepared candidates / actual ordered jobs */
+  uint32_t compact_grad_hits, compact_grad_builds;
+  uint64_t compact_grad_pixels;
   uint32_t fills_cpu_small;       /**< eligible fills left to CPU by size policy */
   uint64_t fill_pixels_cpu_small; /**< clipped opaque pixels routed to CPU */
   uint32_t tile_pool_blocks;      /**< allocated blocks, including PSRAM fallback */
