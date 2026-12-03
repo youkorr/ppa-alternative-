@@ -344,3 +344,25 @@ jobs:
         run: |
           make -C test -j4 LVGL=/tmp/lvgl BUILD=build-target30-mt CFLAGS="-O2 -g -DLV_USE_OS=1 -DLV_DRAW_ORTHO_COMPACT_JOBS=1 -DLV_DRAW_ORTHO_TEST_TILES=1" build-target30-mt/ortho_test
           test/build-target30-mt/ortho_test --cores --adaptive
+  ortho-target30-final:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install "git+https://github.com/esphome/esphome@dev"
+      - name: Local pinned renderer and test secrets
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("yaml/ortho-target30-final.yaml")
+          s = p.read_text()
+          old = '  - source:\n      type: git\n      url: https://github.com/youkorr/ppa-alternative-\n      ref: 9e1465935a7f1d9cf13b11762e59ae3c65f92807\n    components: [lvgl_ortho, lvgl_bench]\n    refresh: 0s'
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, '  - source:\n      type: local\n      path: ../components\n    components: [lvgl_ortho, lvgl_bench]'))
+          PY
+          printf 'wifi_ssid: "test"\nwifi_password: "testtest"\napi_encryption_key: "kIuGSIsyjV6h5x0uC4ToRJKNJa6tRtjSFdbTB8PA36A="\n' > yaml/secrets.yaml
+      - run: esphome config yaml/ortho-target30-final.yaml
+      - run: esphome compile yaml/ortho-target30-final.yaml
