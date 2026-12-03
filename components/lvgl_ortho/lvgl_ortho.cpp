@@ -603,6 +603,11 @@ void LvglOrtho::loop() {
         ESP_LOGI(TAG, "  %u of %u tiles painted on the second core", (unsigned) st->tiles_other_core,
                  (unsigned) st->tiles);
       }
+      if (st->pair_joins) {
+        ESP_LOGI(TAG, "  Pair overlap: %u early outputs / %u joins, join wait %.2f ms/s",
+                 (unsigned) st->pair_early_out, (unsigned) st->pair_joins,
+                 (double) st->pair_join_us / (1000.0 * s));
+      }
       ESP_LOGI(TAG, "  Ortho policy: pool=%u bytes (%u blocks), tile=%u bytes, fills CPU-small=%u PPA=%u; SRAM free=%u min=%u largest=%u",
                (unsigned) st->tile_pool_bytes, (unsigned) st->tile_pool_blocks, (unsigned) st->tile_bytes,
                (unsigned) st->fills_cpu_small, (unsigned) st->fills_handed,

@@ -1117,29 +1117,50 @@ static bool helper_paint(tile_work_t * w)
  * core starts as early as it can; the first's read-back then runs while the
  * other core paints. Both are turned out after the join, in order. With four
  * tiles the pairs alternate, so a pair is painted while the PPA turns out
- * the last one. */
+ * the last one. With two tiles, overlap the owner's output with helper work
+ * and alternate the physical slot order between pairs. */
 static void draw_pair(ortho_unit_t * u, const job_t * jobs, int32_t n, const ortho_t * o, const lv_area_t rect[2])
 {
-    int32_t base = 0;
-    if(u->tile[2] && u->tile[3]) {
-        base = 2 * u->pair;
-        u->pair ^= 1;
+    const bool tight = !(u->tile[2] && u->tile[3]);
+    int32_t slot[2];
+    if(tight) {
+        /* Previous rect[0] was submitted first. Start the next helper on
+         * that physical tile, rather than waiting for the last submission.
+         * The logical drawing and submission order stays rect[0], rect[1]. */
+        slot[0] = u->pair;
+        slot[1] = u->pair ^ 1;
     }
+    else {
+        slot[0] = 2 * u->pair;
+        slot[1] = slot[0] + 1;
+    }
+    u->pair ^= 1;
     tile_work_t w[2];
     bool ok[2], handed = false;
-    wait_ticket(&u->ticket[base + 1]);
-    ok[1] = prep_tile(jobs, n, o, &rect[1], u->tile[base + 1], u->tile_bytes, &w[1]);
+    wait_ticket(&u->ticket[slot[1]]);
+    ok[1] = prep_tile(jobs, n, o, &rect[1], u->tile[slot[1]], u->tile_bytes, &w[1]);
     if(ok[1]) handed = helper_paint(&w[1]);
-    wait_ticket(&u->ticket[base]);
-    ok[0] = prep_tile(jobs, n, o, &rect[0], u->tile[base], u->tile_bytes, &w[0]);
+    wait_ticket(&u->ticket[slot[0]]);
+    ok[0] = prep_tile(jobs, n, o, &rect[0], u->tile[slot[0]], u->tile_bytes, &w[0]);
     if(ok[0]) paint_tile(&w[0]);
+    /* Both readbacks are done. The helper touches its private tile and
+     * software draw state. The owner remains the only PPA submitter;
+     * each physical tile retains its own completion ticket. */
+    const bool early = tight && handed && ok[0] && g_turn != NULL;
+    if(early) {
+        finish_tile(o, &w[0], &u->ticket[slot[0]]);
+        g_stats.pair_early_out++;
+    }
     if(handed) {
+        const int64_t t0 = ortho_now_us();
         helper_join();
+        g_stats.pair_join_us += (uint64_t)(ortho_now_us() - t0);
+        g_stats.pair_joins++;
         g_stats.tiles_other_core++;
     }
     else if(ok[1]) paint_tile(&w[1]);
-    if(ok[0]) finish_tile(o, &w[0], &u->ticket[base]);
-    if(ok[1]) finish_tile(o, &w[1], &u->ticket[base + 1]);
+    if(ok[0] && !early) finish_tile(o, &w[0], &u->ticket[slot[0]]);
+    if(ok[1]) finish_tile(o, &w[1], &u->ticket[slot[1]]);
 }
 
 /* Whether LVGL's software renderer draws any of the jobs differently where

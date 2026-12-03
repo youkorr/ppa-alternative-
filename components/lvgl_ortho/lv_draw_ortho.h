@@ -78,6 +78,9 @@ extern "C" {
 /** Counters, so a board can say where its time goes. */
 typedef struct {
     uint32_t fills_direct;     /**< solid fills drawn as native rectangles */
+    uint32_t pair_early_out;   /**< pairs with owner tile submitted before worker join */
+    uint32_t pair_joins;       /**< worker joins */
+    uint64_t pair_join_us;    /**< wall time spent joining workers */
     uint32_t fills_cpu_small;  /**< eligible fills left to CPU by the size policy */
     uint64_t fill_pixels_cpu_small; /**< clipped opaque pixels routed to CPU by the size policy */
     uint32_t tile_pool_blocks; /**< actual allocated blocks, including PSRAM fallback */
