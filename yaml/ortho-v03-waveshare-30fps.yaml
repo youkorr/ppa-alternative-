@@ -1,0 +1,231 @@
+# SPDX-License-Identifier: MIT
+# Historical 30 FPS workload, preserved for Ortho v0.3 comparison.
+# Set api_encryption_key and fallback_ap_password in secrets.yaml.
+esphome:
+  name: test-ws-ortho-v03
+  friendly_name: test-ws-ortho-v03
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          auto *disp = lv_display_get_default();
+          if (disp == nullptr) {
+            ESP_LOGE("fb_test", "No LVGL display found");
+            return;
+          }
+          lv_display_add_event_cb(disp, [](lv_event_t *) {
+            id(refresh_count)++;
+          }, LV_EVENT_REFR_READY, nullptr);
+          ESP_LOGI("fb_test", "LVGL benchmark ready; sampling every 10 seconds (after warm-up)");
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: test-ws-ortho Fallback Hotspot
+    password: !secret fallback_ap_password
+
+captive_portal:
+
+external_components:
+  - source: github://pr#23332
+    components: [mipi_dsi]
+    refresh: 0s
+  - source:
+      type: git
+      url: https://github.com/youkorr/ppa-alternative-
+      ref: experimental/ortho-v0.3.0
+    components: [lvgl_ortho, lvgl_bench]
+    refresh: 0s
+
+lvgl_ortho:
+  id: ortho
+  rotation: 180
+  ppa: true
+  cores: 2
+  native_dsi: true
+  # Preserve the legacy camera RAM default for a matched comparison.
+  camera_ram: 80KB
+  tile_pool_blocks: 1
+  pipeline_tiles: 2
+  pair_min_pixels: 32768
+  ppa_fill_min_pixels: 4096
+
+light:
+  - platform: monochromatic
+    id: backlight
+    name: "Backlight"
+    output: backlight_pwm
+    restore_mode: ALWAYS_ON
+
+globals:
+  - id: refresh_count
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+
+lvgl:
+  displays:
+    - panel
+  color_depth: 16
+  byte_order: little_endian
+  buffer_size: 100%
+  pages:
+    - id: test_page
+      bg_color: 0x122033
+      widgets:
+        - label:
+            align: TOP_MID
+            y: 30
+            text: "M5Stack Tab5 - MIPI DSI test"
+            text_color: 0xFFFFFF
+            text_font: montserrat_28
+        - obj:
+            align: CENTER
+            x: -420
+            y: -60
+            width: 230
+            height: 250
+            bg_color: 0xFF0000
+            border_width: 0
+        - obj:
+            align: CENTER
+            x: -140
+            y: -60
+            width: 230
+            height: 250
+            bg_color: 0x00FF00
+            border_width: 0
+        - obj:
+            align: CENTER
+            x: 140
+            y: -60
+            width: 230
+            height: 250
+            bg_color: 0x0000FF
+            border_width: 0
+        - obj:
+            align: CENTER
+            x: 420
+            y: -60
+            width: 230
+            height: 250
+            bg_color: 0xFFFFFF
+            border_width: 0
+        - bar:
+            id: test_bar
+            align: BOTTOM_MID
+            y: -100
+            width: 1000
+            height: 35
+            min_value: 0
+            max_value: 100
+            value: 0
+        - label:
+            id: test_counter
+            align: BOTTOM_MID
+            y: -35
+            text: "LVGL starting..."
+            text_color: 0xFFFFFF
+            text_font: montserrat_24
+
+interval:
+  - interval: 100ms
+    startup_delay: 3s
+    then:
+      - lvgl.bar.update:
+          id: test_bar
+          value: !lambda |-
+            static int value = 0;
+            value = (value + 5) % 101;
+            return value;
+  - interval: 1s
+    startup_delay: 3s
+    then:
+      - lvgl.label.update:
+          id: test_counter
+          text: !lambda |-
+            static unsigned seconds = 0;
+            return std::string("LVGL running: ") + std::to_string(++seconds) + " s";
+  - interval: 33ms
+    startup_delay: 5s
+    then:
+      - lambda: |-
+          if (auto *disp = lv_display_get_default()) {
+            lv_obj_invalidate(lv_display_get_screen_active(disp));
+          }
+  - interval: 10s
+    startup_delay: 5s
+    then:
+      - lambda: |-
+          static uint32_t last_ms = 0;
+          const uint32_t now = millis();
+          const uint32_t count = id(refresh_count);
+          id(refresh_count) = 0;
+          if (last_ms != 0 && now != last_ms) {
+            const float fps = count * 1000.0f / (now - last_ms);
+            ESP_LOGI("fb_test", "framebuffers=%u | LVGL refreshes=%lu | %.2f FPS | window=%lu ms",
+                     (unsigned) id(panel).get_num_framebuffers(), (unsigned long) count, fps,
+                     (unsigned long) (now - last_ms));
+          }
+          last_ms = now;
+
+# ---- The board: Waveshare ESP32-P4-WIFI6-Touch-LCD-7B ----------------------
+# As in youkorr/esphome_esp-video yaml/ws-wired-portall.yaml, which runs on
+# this board.
+esp32:
+  variant: esp32p4
+  board: esp32-p4-evboard
+  flash_size: 32MB
+  cpu_frequency: 360MHz
+  framework:
+    type: esp-idf
+    advanced:
+      enable_idf_experimental_features: true
+
+psram:
+  mode: hex
+  speed: 200MHz
+
+esp32_hosted:
+  variant: esp32c6
+  clk_pin: GPIO18
+  cmd_pin: GPIO19
+  d0_pin: GPIO14
+  d1_pin: GPIO15
+  d2_pin: GPIO16
+  d3_pin: GPIO17
+  reset_pin: GPIO54
+  use_psram: false
+  slot: 1
+
+esp_ldo:
+  - voltage: 2.5V
+    channel: 3
+
+display:
+  - platform: mipi_dsi
+    id: panel
+    # Its reset pin (33), timings and EK79007 init are in the model. The
+    # model cannot mirror the panel (no_transform), so a turn of 180 is
+    # lvgl_ortho's or lvgl's, never the panel's own.
+    model: WAVESHARE-ESP32-P4-WIFI6-TOUCH-LCD-7B
+    pixel_mode: 16
+    #color_depth: 16
+    framebuffers: 3
+
+output:
+  - platform: ledc
+    id: backlight_pwm
+    pin: GPIO32
+    frequency: 1000Hz
+    inverted: true
