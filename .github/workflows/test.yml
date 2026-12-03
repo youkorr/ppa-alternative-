@@ -152,7 +152,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: [waveshare, waveshare-fork, waveshare-native-bench, waveshare-30fps, tab5]
+        board: [waveshare, waveshare-fork, waveshare-native-bench, waveshare-30fps, waveshare-partial-bench, tab5]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

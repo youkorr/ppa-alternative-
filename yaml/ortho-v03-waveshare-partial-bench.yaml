@@ -1,0 +1,365 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 youkorr
+# Part of ppa-alternative: https://github.com/youkorr/ppa-alternative-
+
+# Real-use partial invalidation benchmark. Official LVGL + PR #23332.
+# Same dashboard and memory settings as the native full-screen benchmark.
+# Automatic phases: idle, slider, multiple widgets, large card, final idle.
+# 30 seconds per phase, 10-second samples; discard the first sample of each phase.
+substitutions:
+  tile_pool_blocks: "1"
+  pipeline_tiles: "2"
+  pair_min_pixels: "32768"
+  ppa_fill_min_pixels: "4096"
+
+lvgl_ortho:
+  id: ortho
+  rotation: 180
+  ppa: true
+  cores: 2
+  native_dsi: true
+  camera_ram: 0
+  tile_pool_blocks: ${tile_pool_blocks}
+  pipeline_tiles: ${pipeline_tiles}
+  pair_min_pixels: ${pair_min_pixels}
+  ppa_fill_min_pixels: ${ppa_fill_min_pixels}
+
+esphome:
+  name: ortho03-ws-partial-bench
+  friendly_name: Ortho 0.3 Waveshare partial bench
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          auto *disp = lv_display_get_default();
+          if (disp == nullptr) return;
+          lv_display_add_event_cb(disp, [](lv_event_t *) {
+            id(bench_frame_start) = micros();
+            id(bench_in_frame) = true;
+          }, LV_EVENT_RENDER_START, nullptr);
+          lv_display_add_event_cb(disp, [](lv_event_t *) {
+            if (!id(bench_in_frame)) return;
+            id(bench_in_frame) = false;
+            const uint32_t dt = micros() - id(bench_frame_start);
+            id(bench_frames)++;
+            id(bench_render_us) += dt;
+            if (dt > id(bench_worst_us)) id(bench_worst_us) = dt;
+          }, LV_EVENT_REFR_READY, nullptr);
+          id(bench_window) = millis();
+          id(bench_ready) = true;
+          ESP_LOGI("partial_bench", "Phase 0: idle (first window is warm-up)");
+
+external_components:
+  - source: github://pr#23332
+    components: [mipi_dsi]
+    refresh: 0s
+  - source:
+      type: git
+      url: https://github.com/youkorr/ppa-alternative-
+      ref: experimental/ortho-v0.3.0
+    components: [lvgl_ortho, lvgl_bench]
+    refresh: 0s
+
+logger:
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+
+light:
+  - platform: monochromatic
+    id: backlight
+    name: "Backlight"
+    output: backlight_pwm
+    restore_mode: ALWAYS_ON
+
+globals:
+  - id: bench_ready
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+  - id: bench_in_frame
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+  - id: bench_phase
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_samples
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_frames
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_frame_start
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_render_us
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_worst_us
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_window
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_requests
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: bench_value
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+
+# Request widget changes at up to 62.5 Hz. LVGL controls the real render cadence.
+# Do not call lv_obj_invalidate on the screen or force lv_refr_now.
+interval:
+  - interval: 16ms
+    then:
+      - lambda: |-
+          if (!id(bench_ready)) return;
+          const char *names[] = {"idle", "slider", "multi", "large_card", "final_idle"};
+          const uint32_t now = millis();
+          const uint32_t elapsed = now - id(bench_window);
+          if (elapsed >= 10000) {
+            const uint32_t frames = id(bench_frames);
+            ESP_LOGI("partial_bench",
+                     "phase=%s sample=%u (%s) requests=%u frames=%u FPS=%.2f render_avg=%.2f ms worst=%.2f ms window=%u ms",
+                     names[id(bench_phase)], (unsigned) (id(bench_samples) + 1),
+                     id(bench_samples) == 0 ? "warm-up" : "measure",
+                     (unsigned) id(bench_requests), (unsigned) frames,
+                     frames * 1000.0f / elapsed,
+                     frames ? id(bench_render_us) / (1000.0f * frames) : 0.0f,
+                     id(bench_worst_us) / 1000.0f, (unsigned) elapsed);
+            id(bench_window) = now;
+            id(bench_frames) = 0;
+            id(bench_render_us) = 0;
+            id(bench_worst_us) = 0;
+            id(bench_requests) = 0;
+            if (++id(bench_samples) == 3) {
+              id(bench_samples) = 0;
+              if (id(bench_phase) == 4) {
+                id(bench_ready) = false;
+                ESP_LOGI("partial_bench", "Benchmark complete");
+                return;
+              }
+              ++id(bench_phase);
+              ESP_LOGI("partial_bench", "Starting phase %s", names[id(bench_phase)]);
+            }
+          }
+          if (id(bench_phase) == 0 || id(bench_phase) == 4) return;
+          id(bench_value) = (id(bench_value) + 2) % 200;
+          const int value = id(bench_value) <= 100 ? id(bench_value) : 200 - id(bench_value);
+          if (id(bench_phase) == 1 || id(bench_phase) == 2) {
+            lv_slider_set_value(id(bench_slider), value, LV_ANIM_OFF);
+            if (id(bench_phase) == 2) {
+              lv_arc_set_value(id(bench_arc), value);
+              lv_bar_set_value(id(bench_bar), 100 - value, LV_ANIM_OFF);
+            }
+          } else {
+            // Change the background of one card only (about 10% of the screen).
+            const uint32_t rgb = ((32 + value) << 16) | (38 << 8) | (51 + value);
+            lv_obj_set_style_bg_color(id(bench_card), lv_color_hex(rgb), LV_PART_MAIN);
+          }
+          id(bench_requests)++;
+
+# An ordinary interface: text, rounded cards with borders and shadows, a
+# gradient, an arc, a bar, a slider and a switch -- what a dashboard is made
+# of. Only the changing widgets or card are invalidated by LVGL.
+lvgl:
+  # rotation: 180        # mode lvgl only, with the lvgl_ortho: block above commented out
+  displays:
+    - panel
+  buffer_size: 100%
+  color_depth: 16
+  byte_order: little_endian
+  # Ortho disables LVGL's own PPA draw unit during code generation.
+  style_definitions:
+    - id: card
+      bg_color: 0x1E2633
+      border_color: 0x3A4A63
+      border_width: 2
+      radius: 16
+      shadow_color: 0x000000
+      shadow_width: 24
+      shadow_opa: 60%
+      shadow_offset_y: 6
+      pad_all: 12
+  pages:
+    - id: test_page
+      bg_color: 0x0B1220
+      bg_grad_color: 0x23345A
+      bg_grad_dir: VER
+      pad_all: 16
+      layout:
+        type: FLEX
+        flex_flow: ROW_WRAP
+        flex_align_main: SPACE_EVENLY
+        flex_align_track: CENTER
+        pad_row: 16
+        pad_column: 16
+      widgets:
+        - label:
+            width: 100%
+            text: "LVGL test -- Waveshare 7B"
+            text_color: 0xFFFFFF
+            text_font: montserrat_28
+        - obj:
+            id: bench_card
+            styles: card
+            width: 30%
+            height: 34%
+            widgets:
+              - label:
+                  align: TOP_LEFT
+                  text: "Salon"
+                  text_color: 0xDDE6F5
+                  text_font: montserrat_20
+              - arc:
+                  id: bench_arc
+                  align: CENTER
+                  width: 60%
+                  height: 75%
+                  value: 65
+                  arc_color: 0x334155
+                  indicator:
+                    arc_color: 0xF59E0B
+              - label:
+                  align: CENTER
+                  text: "21.5 °C"
+                  text_color: 0xFFFFFF
+        - obj:
+            styles: card
+            width: 30%
+            height: 34%
+            widgets:
+              - label:
+                  align: TOP_LEFT
+                  text: "Lumiere"
+                  text_color: 0xDDE6F5
+                  text_font: montserrat_20
+              - switch:
+                  align: CENTER
+                  state:
+                    checked: true
+              - slider:
+                  id: bench_slider
+                  align: BOTTOM_MID
+                  width: 85%
+                  value: 40
+        - obj:
+            styles: card
+            width: 30%
+            height: 34%
+            widgets:
+              - label:
+                  align: TOP_LEFT
+                  text: "Batterie"
+                  text_color: 0xDDE6F5
+                  text_font: montserrat_20
+              - bar:
+                  id: bench_bar
+                  align: CENTER
+                  width: 85%
+                  height: 18%
+                  value: 72
+              - label:
+                  align: BOTTOM_MID
+                  text: "72 %, 1.4 kW"
+                  text_color: 0xFFFFFF
+        - button:
+            styles: card
+            width: 22%
+            height: 16%
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "Scene soir"
+        - button:
+            styles: card
+            width: 22%
+            height: 16%
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "Volets"
+        - button:
+            styles: card
+            width: 22%
+            height: 16%
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "Musique"
+        - label:
+            width: 100%
+            text: "Le texte compte aussi : beaucoup de petites lettres, sur un fond en degrade, comme un vrai tableau de bord."
+            text_color: 0xB8C4D9
+            long_mode: WRAP
+
+# ---- The board: Waveshare ESP32-P4-WIFI6-Touch-LCD-7B ----------------------
+# As in youkorr/esphome_esp-video yaml/ws-wired-portall.yaml, which runs on
+# this board.
+esp32:
+  variant: esp32p4
+  board: esp32-p4-evboard
+  flash_size: 32MB
+  cpu_frequency: 360MHz
+  framework:
+    type: esp-idf
+    advanced:
+      enable_idf_experimental_features: true
+
+psram:
+  mode: hex
+  speed: 200MHz
+
+esp32_hosted:
+  variant: esp32c6
+  clk_pin: GPIO18
+  cmd_pin: GPIO19
+  d0_pin: GPIO14
+  d1_pin: GPIO15
+  d2_pin: GPIO16
+  d3_pin: GPIO17
+  reset_pin: GPIO54
+  use_psram: false
+  slot: 1
+
+esp_ldo:
+  - voltage: 2.5V
+    channel: 3
+
+display:
+  - platform: mipi_dsi
+    id: panel
+    # Its reset pin (33), timings and EK79007 init are in the model. The
+    # model cannot mirror the panel (no_transform), so a turn of 180 is
+    # lvgl_ortho's or lvgl's, never the panel's own.
+    model: WAVESHARE-ESP32-P4-WIFI6-TOUCH-LCD-7B
+    pixel_mode: 16
+    color_depth: 16
+    framebuffers: 3
+
+output:
+  - platform: ledc
+    id: backlight_pwm
+    pin: GPIO32
+    frequency: 1000Hz
+    inverted: true
