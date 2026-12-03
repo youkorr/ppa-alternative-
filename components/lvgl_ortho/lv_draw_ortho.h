@@ -47,6 +47,10 @@ extern "C" {
 
 #if LV_USE_DRAW_ORTHO
 
+#ifndef LV_DRAW_ORTHO_HYBRID_CACHE_BYTES
+#define LV_DRAW_ORTHO_HYBRID_CACHE_BYTES 0
+#endif
+
 #if !LV_DRAW_TRANSFORM_USE_MATRIX
 #error "lv_draw_ortho needs LV_DRAW_TRANSFORM_USE_MATRIX 1 (and so LV_USE_MATRIX and LV_USE_FLOAT)"
 #endif
@@ -94,6 +98,9 @@ typedef struct {
     lv_draw_ortho_profile_t direct_profile; /**< LVGL calls in the native fill fast path */
     uint64_t profile_prep_us, profile_finish_us, profile_text_lock_us;
     uint32_t profile_tile_candidates;       /**< jobs scanned while painting tiles */
+    uint32_t hybrid_hits, hybrid_misses, hybrid_bypasses;
+    uint32_t hybrid_cache_bytes; /**< actual allocated PSRAM, including metadata */
+    uint64_t hybrid_copy_bytes, hybrid_us;
     uint32_t pair_early_out;   /**< pairs with owner tile submitted before worker join */
     uint32_t pair_joins;       /**< worker joins */
     uint64_t pair_join_us;    /**< wall time spent joining workers */

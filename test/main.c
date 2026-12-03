@@ -2880,6 +2880,36 @@ static void check_fake_ppa_against_the_board(void)
     }
 }
 
+#if LV_DRAW_ORTHO_HYBRID_CACHE_BYTES > 0
+static uint32_t hybrid_test_color;
+static void scene_hybrid_gradient(lv_obj_t * scr)
+{
+    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(scr, 0, 0);
+    lv_obj_set_style_bg_color(scr, lv_color_hex(hybrid_test_color), 0);
+    lv_obj_set_style_bg_grad_color(scr, lv_color_hex(0x89abcd), 0);
+    lv_obj_set_style_bg_grad_dir(scr, LV_GRAD_DIR_VER, 0);
+}
+
+static void check_hybrid_gradient(void)
+{
+    hybrid_test_color = 0x123456;
+    /* check_scene compares against unrotated LVGL, draws four times with
+     * fast, non-fast, partial and unbatched variants. Repeat with new colors
+     * to ensure a previous cached background cannot be returned. */
+    check_scene("hybrid background", 200, 150, LV_COLOR_FORMAT_RGB565, LV_DISPLAY_ROTATION_180, scene_hybrid_gradient);
+    g_cases++;
+    if(lv_draw_ortho_get_stats()->hybrid_hits == 0) {
+        g_failures++;
+        printf("  FAIL  hybrid cache did not reuse pixels\n");
+    }
+    else printf("  ok    hybrid cache reused pixels\n");
+    hybrid_test_color = 0x765432;
+    check_scene("hybrid changed color", 200, 150, LV_COLOR_FORMAT_RGB565, LV_DISPLAY_ROTATION_180, scene_hybrid_gradient);
+    check_scene("hybrid rotated odd size", 151, 199, LV_COLOR_FORMAT_RGB565, LV_DISPLAY_ROTATION_90, scene_hybrid_gradient);
+}
+#endif
+
 int main(int argc, char ** argv)
 {
     bool run_bench = argc > 1 && strcmp(argv[1], "--bench") == 0;
@@ -2949,6 +2979,9 @@ int main(int argc, char ** argv)
         }
     }
 
+#if LV_DRAW_ORTHO_HYBRID_CACHE_BYTES > 0
+    check_hybrid_gradient();
+#endif
     check_image_caches();
     check_flashes();
     check_all_cards();

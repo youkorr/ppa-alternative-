@@ -62,6 +62,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional("cores", default=1): cv.int_range(min=1, max=2),
             cv.Optional("benchmark_lvgl_no_os", default=False): cv.boolean,
             cv.Optional("benchmark_shadow_cache", default=0): cv.one_of(0, 48, int=True),
+            cv.Optional("hybrid_cache", default=0): cv.All(_bytes, cv.one_of(0, 2 * 1024 * 1024, int=True)),
             cv.Optional("tile_pool_blocks", default=4): cv.int_range(min=1, max=4),
             cv.Optional("pipeline_tiles", default=4): cv.one_of(2, 4, int=True),
             cv.Optional("pair_min_pixels", default=8192): cv.int_range(min=0, max=16777216),
@@ -105,6 +106,8 @@ def _final_validate(config):
         raise cv.Invalid("benchmark_lvgl_no_os requires cores: 1")
     if config["benchmark_shadow_cache"] and (config["cores"] != 1 or not config["benchmark_lvgl_no_os"]):
         raise cv.Invalid("benchmark_shadow_cache requires cores: 1 and benchmark_lvgl_no_os: true; LVGL cache is shared")
+    if config["hybrid_cache"] and (config["cores"] != 1 or not config["benchmark_lvgl_no_os"]):
+        raise cv.Invalid("hybrid_cache currently requires cores: 1 and benchmark_lvgl_no_os: true")
     full = fv.full_config.get()
     blocks = _lvgl_blocks(full)
     if len(blocks) != 1:
@@ -140,7 +143,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 MATRIX_DEFINES = ("LV_USE_FLOAT", "LV_USE_MATRIX", "LV_DRAW_TRANSFORM_USE_MATRIX")
 
 
-def _force_matrix_defines(no_os, shadow_cache):
+def _force_matrix_defines(no_os, shadow_cache, hybrid_cache):
     """Set the three defines and write lv_conf.h again.
 
     Done AFTER the lvgl component's own to_code, because that is where it
@@ -168,6 +171,7 @@ def _force_matrix_defines(no_os, shadow_cache):
     defines["LV_USE_OS"] = "LV_OS_NONE" if no_os else "LV_OS_FREERTOS"
     # Native LVGL cache, single render context only. No global cache in dual-core mode.
     defines["LV_DRAW_SW_SHADOW_CACHE_SIZE"] = str(shadow_cache)
+    defines["LV_DRAW_ORTHO_HYBRID_CACHE_BYTES"] = str(hybrid_cache)
     write_file_if_changed(CORE.relative_src_path(lv.LV_CONF_FILENAME), lv.generate_lv_conf_h())
 
 
@@ -175,7 +179,7 @@ def _force_matrix_defines(no_os, shadow_cache):
 async def to_code(config):
     from esphome.core import CORE
 
-    _force_matrix_defines(config["benchmark_lvgl_no_os"], config["benchmark_shadow_cache"])
+    _force_matrix_defines(config["benchmark_lvgl_no_os"], config["benchmark_shadow_cache"], config["hybrid_cache"])
 
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)

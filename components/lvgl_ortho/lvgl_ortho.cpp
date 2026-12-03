@@ -629,6 +629,12 @@ void LvglOrtho::loop() {
                      (unsigned) direct.calls[k], direct.us[k] / 1000.0);
           }
         }
+        if (LV_DRAW_ORTHO_HYBRID_CACHE_BYTES > 0) {
+          ESP_LOGI(TAG, "    Hybrid PSRAM: hits=%u builds=%u bypasses=%u allocated=%u bytes copied=%u KiB time_ms=%.2f",
+                   (unsigned) st->hybrid_hits, (unsigned) st->hybrid_misses, (unsigned) st->hybrid_bypasses,
+                   (unsigned) st->hybrid_cache_bytes, (unsigned) (st->hybrid_copy_bytes / 1024),
+                   st->hybrid_us / 1000.0);
+        }
         ESP_LOGI(TAG, "    LVGL stages: prep_ms=%.2f finish_ms=%.2f text_lock_ms=%.2f wait_ppa_ms=%.2f",
                  st->profile_prep_us / 1000.0, st->profile_finish_us / 1000.0,
                  st->profile_text_lock_us / 1000.0, st->wait_us / 1000.0);

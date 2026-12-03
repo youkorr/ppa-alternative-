@@ -15,6 +15,15 @@
 #if LV_USE_DRAW_ORTHO
 
 #include "lvgl_private.h"
+#if LV_DRAW_ORTHO_HYBRID_CACHE_BYTES > 0
+#if LVGL_VERSION_MAJOR != 9 || LVGL_VERSION_MINOR != 6 || LV_USE_OS != LV_OS_NONE || !LV_DRAW_SW_COMPLEX
+#error "Hybrid cache experiment requires LVGL 9.6 synchronous software drawing"
+#endif
+#include "src/draw/sw/lv_draw_sw_grad.h"
+#if defined(ESP_PLATFORM)
+#include "esp_heap_caps.h"
+#endif
+#endif
 #include <math.h>
 #include <string.h>
 #if defined(ESP_PLATFORM)
@@ -850,7 +859,142 @@ static bool prep_tile(const job_t * jobs, int32_t n, const ortho_t * o, const lv
     return true;
 }
 
-/* No globals of this file in here but the text mutex: it may run on the
+#if LV_DRAW_ORTHO_HYBRID_CACHE_BYTES > 0
+/* Optional PSRAM pixel cache for the first, fully opaque vertical gradient
+ * of an RGB565 tile. No object pointers or frame generations in the key:
+ * match the actual gradient values and geometry. No other draw is skipped.
+ * Synchronous LVGL only, so no concurrent worker touches the cache.
+ * Fixed-size slab; no allocation/eviction frees in the frame loop.
+ * Do not cache a partially painted tile or depend on LVGL's void draw API
+ * succeeding under allocation pressure: build from LVGL's exact gradient
+ * interpolation and RGB565 conversion instead. */
+#define HYBRID_PIXELS (64u * 1024u / sizeof(uint16_t))
+typedef struct {
+    int32_t range, offset, width, height;
+    uint8_t count;
+    uint8_t stop[LV_GRADIENT_MAX_STOPS][4]; /* RGB + fraction; opacity always 255 */
+} hybrid_key_t;
+typedef struct {
+    hybrid_key_t key;
+    bool valid;
+    uint16_t pixels[HYBRID_PIXELS]; /* tightly packed, no uninitialized padding */
+} hybrid_entry_t;
+#define HYBRID_SLOTS (LV_DRAW_ORTHO_HYBRID_CACHE_BYTES / sizeof(hybrid_entry_t))
+static hybrid_entry_t * g_hybrid;
+static size_t g_hybrid_next;
+static bool g_hybrid_oom;
+
+static bool hybrid_init(void)
+{
+    if(g_hybrid) return true;
+    if(g_hybrid_oom || HYBRID_SLOTS == 0) return false;
+    const size_t bytes = HYBRID_SLOTS * sizeof(hybrid_entry_t);
+#if defined(ESP_PLATFORM)
+    g_hybrid = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
+    g_hybrid = lv_malloc(bytes);
+#endif
+    if(!g_hybrid) {
+        g_hybrid_oom = true; /* fall back until teardown; never consume SRAM */
+        return false;
+    }
+    for(size_t i = 0; i < HYBRID_SLOTS; i++) g_hybrid[i].valid = false;
+    return true;
+}
+
+static void hybrid_deinit(void)
+{
+    if(g_hybrid) {
+#if defined(ESP_PLATFORM)
+        heap_caps_free(g_hybrid);
+#else
+        lv_free(g_hybrid);
+#endif
+    }
+    g_hybrid = NULL;
+    g_hybrid_oom = false;
+    g_hybrid_next = 0;
+}
+
+static bool hybrid_gradient(tile_work_t * w, const job_t * j)
+{
+    const lv_draw_task_t * t = j->t;
+    if(t->type != LV_DRAW_DSC_TYPE_FILL || w->tb.header.cf != LV_COLOR_FORMAT_RGB565 ||
+       w->target->recolor.alpha != 0 || w->target->parent != NULL) return false;
+    const lv_draw_fill_dsc_t * d = t->draw_dsc;
+    if(d->grad.dir != LV_GRAD_DIR_VER || d->radius != 0 ||
+       d->opa != LV_OPA_COVER || t->opa != LV_OPA_COVER || !covers(j, &w->tile)) return false;
+    hybrid_key_t key;
+    lv_memzero(&key, sizeof(key));
+    key.range = lv_area_get_height(&t->area);
+    key.offset = w->tile.y1 - t->area.y1;
+    key.width = lv_area_get_width(&w->tile);
+    key.height = lv_area_get_height(&w->tile);
+    key.count = d->grad.stops_count;
+    if(key.count == 0 || key.count > LV_GRADIENT_MAX_STOPS ||
+       key.range <= 0 || key.offset < 0 || key.width <= 0 || key.height <= 0 ||
+       key.height > key.range - key.offset ||
+       (uint64_t)key.width * key.height > HYBRID_PIXELS) return false;
+    for(unsigned i = 0; i < key.count; i++) {
+        const lv_grad_stop_t * s = &d->grad.stops[i];
+        if(s->opa != LV_OPA_COVER || (i && s->frac < key.stop[i-1][3])) return false;
+        key.stop[i][0] = s->color.red;
+        key.stop[i][1] = s->color.green;
+        key.stop[i][2] = s->color.blue;
+        key.stop[i][3] = s->frac;
+    }
+    const size_t row = (size_t)key.width * sizeof(uint16_t);
+    if(w->tb.header.stride < row || !hybrid_init()) {
+        g_stats.hybrid_bypasses++;
+        return false;
+    }
+    const int64_t start = ortho_now_us();
+    hybrid_entry_t * entry = NULL;
+    for(size_t i = 0; i < HYBRID_SLOTS; i++) {
+        if(g_hybrid[i].valid && lv_memcmp(&key, &g_hybrid[i].key, sizeof(key)) == 0) {
+            entry = &g_hybrid[i];
+            break;
+        }
+    }
+    if(entry) {
+        /* CPU copy into the already fenced SRAM tile; the existing PPA
+         * pipeline remains its sole asynchronous reader. PSRAM entries
+         * themselves are never submitted to DMA. */
+        for(int32_t iy = 0; iy < key.height; iy++)
+            lv_memcpy(w->tb.data + (size_t)iy * w->tb.header.stride,
+                      entry->pixels + (size_t)iy * key.width, row);
+        g_stats.hybrid_hits++;
+    }
+    else {
+        entry = &g_hybrid[g_hybrid_next];
+        g_hybrid_next = (g_hybrid_next + 1) % HYBRID_SLOTS;
+        entry->valid = false;
+        for(int32_t iy = 0; iy < key.height; iy++) {
+            lv_color_t color;
+            lv_opa_t opa;
+            lv_draw_sw_grad_color_calculate(&d->grad, key.range, key.offset + iy, &color, &opa);
+            if(opa < LV_OPA_MAX) {
+                /* A normal full opaque fill overwrites anything written so far. */
+                g_stats.hybrid_bypasses++;
+                return false;
+            }
+            uint16_t * dest = (uint16_t *)(w->tb.data + (size_t)iy * w->tb.header.stride);
+            const uint16_t rgb = lv_color_to_u16(color);
+            for(int32_t ix = 0; ix < key.width; ix++) dest[ix] = rgb;
+            lv_memcpy(entry->pixels + (size_t)iy * key.width, dest, row);
+        }
+        entry->key = key;
+        entry->valid = true; /* publish only a complete tile */
+        g_stats.hybrid_misses++;
+    }
+    g_stats.hybrid_copy_bytes += row * (size_t)key.height;
+    g_stats.hybrid_us += (uint64_t)(ortho_now_us() - start);
+    return true;
+}
+#endif
+
+/* No globals of this file in here but the text mutex (and the optional
+ * synchronous-only PSRAM cache): it may run on the
  * other core.
  *
  * A text draw is whole under that mutex, from the font being asked for a
@@ -880,7 +1024,10 @@ static void paint_tile(tile_work_t * w)
             const int64_t lock_start = text ? ortho_now_us() : 0;
             if(text) lv_mutex_lock(&g_unit->text_mutex);
             if(text) w->text_lock_us += (uint64_t)(ortho_now_us() - lock_start);
-            profile_draw(&w->profile, j->t, &tl, &j->t->area, &clip);
+#if LV_DRAW_ORTHO_HYBRID_CACHE_BYTES > 0
+            if(i != w->first || !hybrid_gradient(w, j))
+#endif
+                profile_draw(&w->profile, j->t, &tl, &j->t->area, &clip);
             if(text) lv_mutex_unlock(&g_unit->text_mutex);
             if(lv_area_intersect(&drawn, &j->todo, &clip))
                 w->drawn += (uint64_t)lv_area_get_size(&drawn) * (uint64_t)w->px;
@@ -1559,7 +1706,11 @@ static void cache_forget(cached_t * c)
 {
     if(c->alloc) {
         fence();   /* a copy out of it may still be queued */
+#if defined(ESP_PLATFORM) && LV_DRAW_ORTHO_HYBRID_CACHE_BYTES > 0
+        heap_caps_free(c->alloc);
+#else
         lv_free(c->alloc);
+#endif
         g_cache_bytes -= c->bytes;
     }
     lv_memzero(c, sizeof(*c));
@@ -1662,7 +1813,12 @@ static bool cache_fill(cached_t * c, const ortho_t * o, const lv_image_dsc_t * i
         c->no_room = true;
         return false;
     }
+#if defined(ESP_PLATFORM) && LV_DRAW_ORTHO_HYBRID_CACHE_BYTES > 0
+    /* The existing immutable-image cache also stays out of scarce SRAM. */
+    void * a = heap_caps_malloc(bytes + TILE_ALIGN, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
     void * a = lv_malloc(bytes + TILE_ALIGN);
+#endif
     if(a == NULL) {
         c->no_room = true;
         return false;
@@ -2474,6 +2630,9 @@ static int32_t delete_cb(lv_draw_unit_t * draw_unit)
     }
     lv_free(u->jobs);
     u->jobs = NULL;
+#if LV_DRAW_ORTHO_HYBRID_CACHE_BYTES > 0
+    hybrid_deinit();
+#endif
     g_unit = NULL;
     return 0;
 }
@@ -2576,6 +2735,9 @@ void lv_draw_ortho_set_batching(bool enable)
 
 const lv_draw_ortho_stats_t * lv_draw_ortho_get_stats(void)
 {
+#if LV_DRAW_ORTHO_HYBRID_CACHE_BYTES > 0
+    g_stats.hybrid_cache_bytes = g_hybrid ? HYBRID_SLOTS * sizeof(hybrid_entry_t) : 0;
+#endif
     g_stats.tile_internal = g_tile_internal;
     g_stats.tile_pool_blocks = 0;
     g_stats.tile_bytes = g_unit ? (uint32_t)g_unit->tile_bytes : 0;
