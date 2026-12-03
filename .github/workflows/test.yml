@@ -179,3 +179,33 @@ jobs:
         run: |
           esphome config yaml/ortho-v03-${{ matrix.board }}.yaml
           esphome compile yaml/ortho-v03-${{ matrix.board }}.yaml
+
+  ortho-final-validation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [ortho-v03, ortho-legacy, lvgl-stock]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install ESPHome dev
+        run: pip install "git+https://github.com/esphome/esphome@dev"
+      - name: Use local v0.3 sources and test secrets
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('yaml/ortho-v03-waveshare-final.yaml')
+          s = p.read_text()
+          old = '  - source:\n      type: git\n      url: https://github.com/youkorr/ppa-alternative-\n      ref: experimental/ortho-v0.3.0\n    components: [lvgl_ortho, lvgl_bench]\n    refresh: 0s'
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, '  - source:\n      type: local\n      path: ../components\n    components: [lvgl_ortho, lvgl_bench]'))
+          PY
+          printf 'wifi_ssid: "test"\nwifi_password: "testtest"\napi_encryption_key: "kIuGSIsyjV6h5x0uC4ToRJKNJa6tRtjSFdbTB8PA36A="\n' > yaml/secrets.yaml
+      - name: Validate and compile final benchmark
+        run: |
+          esphome config yaml/${{ matrix.variant }}-waveshare-final.yaml
+          esphome compile yaml/${{ matrix.variant }}-waveshare-final.yaml
