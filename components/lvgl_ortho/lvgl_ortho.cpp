@@ -632,6 +632,8 @@ void LvglOrtho::loop() {
         ESP_LOGI(TAG, "    LVGL stages: prep_ms=%.2f finish_ms=%.2f text_lock_ms=%.2f wait_ppa_ms=%.2f",
                  st->profile_prep_us / 1000.0, st->profile_finish_us / 1000.0,
                  st->profile_text_lock_us / 1000.0, st->wait_us / 1000.0);
+        ESP_LOGI(TAG, "    LVGL cache guard: shadow_lock_ms=%.2f stock_drain_ms=%.2f",
+                 st->profile_shadow_lock_us / 1000.0, st->profile_stock_drain_us / 1000.0);
       }
       lv_draw_ortho_reset_stats();
     }

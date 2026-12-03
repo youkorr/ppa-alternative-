@@ -93,6 +93,7 @@ typedef struct {
     lv_draw_ortho_profile_t tile_profile;   /**< LVGL calls inside tiles, merged by owner */
     lv_draw_ortho_profile_t direct_profile; /**< LVGL calls in the native fill fast path */
     uint64_t profile_prep_us, profile_finish_us, profile_text_lock_us;
+    uint64_t profile_shadow_lock_us, profile_stock_drain_us;
     uint32_t profile_tile_candidates;       /**< jobs scanned while painting tiles */
     uint32_t pair_early_out;   /**< pairs with owner tile submitted before worker join */
     uint32_t pair_joins;       /**< worker joins */

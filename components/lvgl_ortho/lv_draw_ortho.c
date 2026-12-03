@@ -15,6 +15,10 @@
 #if LV_USE_DRAW_ORTHO
 
 #include "lvgl_private.h"
+
+#if LV_DRAW_SW_SHADOW_CACHE_SIZE > 0 && LV_USE_OS && LV_DRAW_SW_DRAW_UNIT_CNT != 1
+#error "Ortho shared shadow-cache experiment requires one stock LVGL software worker"
+#endif
 #include <math.h>
 #include <string.h>
 #if defined(ESP_PLATFORM)
@@ -786,7 +790,7 @@ typedef struct {
     int32_t px;
     uint64_t drawn;      /* bytes the renderer wrote, for the stats */
     lv_draw_ortho_profile_t profile;
-    uint64_t prep_us, text_lock_us;
+    uint64_t prep_us, text_lock_us, shadow_lock_us;
 } tile_work_t;
 
 static bool prep_tile(const job_t * jobs, int32_t n, const ortho_t * o, const lv_area_t * whole_tile,
@@ -832,6 +836,7 @@ static bool prep_tile(const job_t * jobs, int32_t n, const ortho_t * o, const lv
     w->drawn = 0;
     lv_memzero(&w->profile, sizeof(w->profile));
     w->text_lock_us = 0;
+    w->shadow_lock_us = 0;
     ortho_area(o, tile, &w->nat);
 
     /* The tile starts as what is already under it, so blending is right --
@@ -880,7 +885,22 @@ static void paint_tile(tile_work_t * w)
             const int64_t lock_start = text ? ortho_now_us() : 0;
             if(text) lv_mutex_lock(&g_unit->text_mutex);
             if(text) w->text_lock_us += (uint64_t)(ortho_now_us() - lock_start);
+#if LV_DRAW_SW_SHADOW_CACHE_SIZE > 0 && LV_USE_OS
+            /* The native LVGL shadow cache is global. Ortho's workers must
+             * serialize its users. dispatch() drains the stock SW worker
+             * first, so that worker cannot access the cache concurrently.
+             * Reuse the initialized font mutex; helper_start_thread refuses
+             * to start without it. Keep the whole native call protected. */
+            const bool shadow = j->t->type == LV_DRAW_DSC_TYPE_BOX_SHADOW &&
+                                g_unit && g_unit->text_mutex_ready;
+            const int64_t shadow_start = shadow ? ortho_now_us() : 0;
+            if(shadow) lv_mutex_lock(&g_unit->text_mutex);
+            if(shadow) w->shadow_lock_us += (uint64_t)(ortho_now_us() - shadow_start);
+#endif
             profile_draw(&w->profile, j->t, &tl, &j->t->area, &clip);
+#if LV_DRAW_SW_SHADOW_CACHE_SIZE > 0 && LV_USE_OS
+            if(shadow) lv_mutex_unlock(&g_unit->text_mutex);
+#endif
             if(text) lv_mutex_unlock(&g_unit->text_mutex);
             if(lv_area_intersect(&drawn, &j->todo, &clip))
                 w->drawn += (uint64_t)lv_area_get_size(&drawn) * (uint64_t)w->px;
@@ -893,6 +913,7 @@ static void finish_tile(const ortho_t * o, tile_work_t * w, uint32_t * ticket)
     const int64_t finish_start = ortho_now_us();
     g_stats.profile_prep_us += w->prep_us;
     g_stats.profile_text_lock_us += w->text_lock_us;
+    g_stats.profile_shadow_lock_us += w->shadow_lock_us;
     g_stats.profile_tile_candidates += (uint32_t)(w->n - w->first);
     for(unsigned k = 0; k < ORTHO_PROF_COUNT; k++) {
         g_stats.tile_profile.us[k] += w->profile.us[k];
@@ -1921,6 +1942,16 @@ static int32_t dispatch(lv_draw_unit_t * draw_unit, lv_layer_t * layer)
         if(waiting < LV_DRAW_ORTHO_MAX_BATCH) return LV_DRAW_UNIT_IDLE;
     }
     if(lv_draw_layer_alloc_buf(layer) == NULL) return LV_DRAW_UNIT_IDLE;
+#if LV_DRAW_SW_SHADOW_CACHE_SIZE > 0 && LV_USE_OS
+    /* LVGL dispatch is single-owner. Finish previously dispatched stock SW
+     * work (including other layers) before allowing Ortho's helper to use
+     * the global shadow cache. The helper is joined before this callback
+     * returns, so the dispatcher cannot start new stock work during paint.
+     * This is intentionally conservative, not a per-worker cache. */
+    const int64_t drain_start = ortho_now_us();
+    lv_draw_wait_for_finish();
+    g_stats.profile_stock_drain_us += (uint64_t)(ortho_now_us() - drain_start);
+#endif
 
     /* A batch is a run of tasks with nothing unfinished before it, so drawing
      * them in list order is the order LVGL itself would have drawn them. */

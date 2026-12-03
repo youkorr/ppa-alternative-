@@ -103,8 +103,10 @@ def _the_display(full_config, config):
 def _final_validate(config):
     if config["benchmark_lvgl_no_os"] and config["cores"] != 1:
         raise cv.Invalid("benchmark_lvgl_no_os requires cores: 1")
-    if config["benchmark_shadow_cache"] and (config["cores"] != 1 or not config["benchmark_lvgl_no_os"]):
-        raise cv.Invalid("benchmark_shadow_cache requires cores: 1 and benchmark_lvgl_no_os: true; LVGL cache is shared")
+    # The experimental dual-core cache guard is restricted to the regular
+    # LVGL dispatcher, a single display and one stock SW worker.
+    if config["benchmark_shadow_cache"] and config["cores"] == 1 and not config["benchmark_lvgl_no_os"]:
+        raise cv.Invalid("benchmark_shadow_cache with cores: 1 requires benchmark_lvgl_no_os: true")
     full = fv.full_config.get()
     blocks = _lvgl_blocks(full)
     if len(blocks) != 1:
@@ -166,8 +168,11 @@ def _force_matrix_defines(no_os, shadow_cache):
     # Diagnostic branch only: compare LVGL's synchronous software draw unit
     # with its FreeRTOS-backed configuration without changing PPA ownership.
     defines["LV_USE_OS"] = "LV_OS_NONE" if no_os else "LV_OS_FREERTOS"
-    # Native LVGL cache, single render context only. No global cache in dual-core mode.
+    # Cache access in the dual-core experiment is serialized in Ortho after
+    # draining the single stock software worker. Do not enable more SW workers.
     defines["LV_DRAW_SW_SHADOW_CACHE_SIZE"] = str(shadow_cache)
+    if shadow_cache:
+        defines["LV_DRAW_SW_DRAW_UNIT_CNT"] = "1"
     write_file_if_changed(CORE.relative_src_path(lv.LV_CONF_FILENAME), lv.generate_lv_conf_h())
 
 
