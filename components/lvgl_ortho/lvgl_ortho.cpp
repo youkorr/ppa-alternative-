@@ -617,8 +617,8 @@ void LvglOrtho::loop() {
       if (st->tiles || st->fills_direct) {
         static const char *const names[ORTHO_PROF_COUNT] = {
             "solid", "rounded", "gradient", "shadow", "border", "text", "arc", "image_layer", "other"};
-        ESP_LOGI(TAG, "  LVGL profile: os=%d tiles=%u jobs=%u tile_candidates=%u renders=%u",
-                 (int) LV_USE_OS, (unsigned) st->tiles, (unsigned) st->tasks_general,
+        ESP_LOGI(TAG, "  LVGL profile: os=%d shadow_cache=%u tiles=%u jobs=%u tile_candidates=%u renders=%u",
+                 (int) LV_USE_OS, (unsigned) LV_DRAW_SW_SHADOW_CACHE_SIZE, (unsigned) st->tiles, (unsigned) st->tasks_general,
                  (unsigned) st->profile_tile_candidates, (unsigned) this->renders_);
         for (unsigned k = 0; k < ORTHO_PROF_COUNT; k++) {
           const auto &tile = st->tile_profile;

@@ -269,3 +269,33 @@ jobs:
         run: |
           esphome config yaml/ortho-lvgl-profile-${{ matrix.variant }}.yaml
           esphome compile yaml/ortho-lvgl-profile-${{ matrix.variant }}.yaml
+
+  ortho-shadow-cache:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [0, 48]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install ESPHome dev
+        run: pip install "git+https://github.com/esphome/esphome@dev"
+      - name: Use local test sources and test secrets
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          for p in Path("yaml").glob("ortho-lvgl-shadow-cache-*.yaml"):
+              s = p.read_text()
+              old = '  - source:\n      type: git\n      url: https://github.com/youkorr/ppa-alternative-\n      ref: experimental/ortho-v03-shadow-cache\n    components: [lvgl_ortho, lvgl_bench]\n    refresh: 0s'
+              assert s.count(old) == 1
+              p.write_text(s.replace(old, '  - source:\n      type: local\n      path: ../components\n    components: [lvgl_ortho, lvgl_bench]'))
+          PY
+          printf 'wifi_ssid: "test"\nwifi_password: "testtest"\napi_encryption_key: "kIuGSIsyjV6h5x0uC4ToRJKNJa6tRtjSFdbTB8PA36A="\n' > yaml/secrets.yaml
+      - name: Validate and compile
+        run: |
+          esphome config yaml/ortho-lvgl-shadow-cache-${{ matrix.variant }}.yaml
+          esphome compile yaml/ortho-lvgl-shadow-cache-${{ matrix.variant }}.yaml
