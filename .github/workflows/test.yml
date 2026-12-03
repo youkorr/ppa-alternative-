@@ -318,7 +318,8 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          for p in Path("yaml").glob("ortho-target30-*.yaml"):
+          for variant in ("reference", "compact", "direct"):
+              p = Path(f"yaml/ortho-target30-{variant}.yaml")
               s = p.read_text()
               old = '  - source:\n      type: git\n      url: https://github.com/youkorr/ppa-alternative-\n      ref: experimental/ortho-v03-target30\n    components: [lvgl_ortho, lvgl_bench]\n    refresh: 0s'
               assert s.count(old) == 1
