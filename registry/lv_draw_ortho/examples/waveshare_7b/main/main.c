@@ -11,6 +11,7 @@
  * either.
  */
 #include <inttypes.h>
+#include <stdlib.h>
 
 #include "esp_err.h"
 #include "esp_lcd_mipi_dsi.h"
@@ -127,7 +128,10 @@ static void lvgl_task(void *arg)
     /* lv_draw_ortho: the draw unit, the PPA as its turner, the first tile lent
      * as the bands a big PSRAM picture is turned through, LVGL's copies
      * between the two frame buffers, and the second core. */
-    lv_draw_ortho_init();
+    if (!lv_draw_ortho_configure(1, 2, 32768, 4096) || !lv_draw_ortho_init()) {
+        ESP_LOGE(TAG, "Ortho policy or initialization failed");
+        abort();
+    }
     if (lv_draw_ortho_ppa_init() == ESP_OK) {
         lv_draw_ortho_ppa_use_tiles(true);
     } else {

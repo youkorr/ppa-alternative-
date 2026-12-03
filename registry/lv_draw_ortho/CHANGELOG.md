@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0-rc.1 (unpublished standalone candidate)
+
+* Port the experimental v0.3 boot-time policy to the safety-hardened standalone candidate:
+  configurable pool limit, pipeline depth, parallel work threshold and PPA fill threshold.
+* Expose actual pool allocation and fill-policy counters.
+* Retain fallible initialization, worker completion bounds, atomic ISR completion
+  counters and fail-closed DMA timeout behaviour from the ESPHome #23340 dependency.
+* Defaults retain the previous policy for existing callers. The example explicitly
+  selects the measured one-block/two-tile profile.
+* No native DSI ownership, camera/video helper or adapter dependency is added here.
+* This port is not the exact firmware tested on 3 December 2026. Package CI and
+  copy-path hardware validation are required before a stable release.
+
 ## 0.2.0
 
 * Extend the ESP-IDF dependency range to include 6.1.1 and explicitly link

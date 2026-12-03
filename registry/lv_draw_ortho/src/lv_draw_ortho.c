@@ -86,6 +86,11 @@ static lv_draw_ortho_copy_cb_t g_copy_cb;
 static bool g_fast = true;
 static bool g_batch = true;
 static bool g_tile_internal;
+/* Boot-time policy. Defaults retain legacy behaviour; opt in before init. */
+static uint32_t g_max_blocks = 4;
+static uint32_t g_max_pipeline_tiles = 4;
+static uint32_t g_pair_min_pixels = LV_DRAW_ORTHO_PAIR_MIN_PX;
+static uint32_t g_fill_min_pixels;
 
 /* A turner (the PPA) and the last ticket it was handed that may still be
  * running, 0 when none is. */
@@ -1213,7 +1218,7 @@ static void draw_jobs(ortho_unit_t *u, const job_t *jobs, int32_t n, const ortho
     const int32_t cols = (w + tw - 1) / tw;
     const int32_t rows = (h + th - 1) / th;
     if (((int64_t) rows * cols) % 2 == 1 && h >= 2 &&
-        (int64_t) lv_area_get_size(&box) / ((int64_t) rows * cols) >= LV_DRAW_ORTHO_PAIR_MIN_PX)
+        (int64_t) lv_area_get_size(&box) / ((int64_t) rows * cols) >= g_pair_min_pixels)
       th = (h + rows) / (rows + 1); /* h over rows + 1 tiles, rounded up */
   }
   lv_area_t held[2];
@@ -1363,7 +1368,11 @@ static bool try_fill(lv_draw_task_t *t, const ortho_t *o, const lv_area_t *todo)
       if (plain && lv_area_intersect(&clipped, &parts[i], &area)) {
         lv_area_t rect = clipped;
         lv_area_move(&rect, -target->buf_area.x1, -target->buf_area.y1);
-        if (g_fill(&dst, &rect, dsc->color, cf)) {
+        const uint32_t pixels = (uint32_t) lv_area_get_size(&rect);
+        if (pixels < g_fill_min_pixels) {
+          g_stats.fills_cpu_small++;
+          g_stats.fill_pixels_cpu_small += pixels;
+        } else if (g_fill(&dst, &rect, dsc->color, cf)) {
           g_stats.fills_handed++;
           continue;
         }
@@ -2387,7 +2396,10 @@ static uint8_t *tile_aligned(void *p) {
 
 /* The tiles the pipeline can use: one alone, two with a turner or a second
  * core, four with both. */
-static int tiles_wanted(void) { return g_turn && g_helper.on ? 4 : g_turn || g_helper.on ? 2 : 1; }
+static int tiles_wanted(void) {
+  const int want = g_turn && g_helper.on ? 4 : g_turn || g_helper.on ? 2 : 1;
+  return LV_MIN(want, (int) g_max_pipeline_tiles);
+}
 
 /* The blocks there are, shared out into `want` tiles of one size: a block
  * each when there are enough, else each block cut into equal parts. Only
@@ -2419,7 +2431,7 @@ static void more_tiles(ortho_unit_t *u) {
   int blocks = 0;
   while (blocks < 4 && u->tile_alloc[blocks])
     blocks++;
-  while (blocks < want) {
+  while (blocks < want && blocks < (int) g_max_blocks) {
     bool internal = false;
     void *p = tile_alloc(LV_DRAW_ORTHO_TILE_BYTES + TILE_ALIGN, &internal);
 #if !defined(ESP_PLATFORM)
@@ -2462,6 +2474,17 @@ static int32_t delete_cb(lv_draw_unit_t *draw_unit) {
   u->jobs = NULL;
   g_unit = NULL;
   return 0;
+}
+
+bool lv_draw_ortho_configure(uint32_t max_blocks, uint32_t pipeline_tiles, uint32_t pair_min_pixels,
+                             uint32_t fill_min_pixels) {
+  if (g_unit || max_blocks < 1 || max_blocks > 4 || (pipeline_tiles != 2 && pipeline_tiles != 4))
+    return false;
+  g_max_blocks = max_blocks;
+  g_max_pipeline_tiles = pipeline_tiles;
+  g_pair_min_pixels = pair_min_pixels;
+  g_fill_min_pixels = fill_min_pixels;
+  return true;
 }
 
 bool lv_draw_ortho_init(void) {
@@ -2553,6 +2576,15 @@ void lv_draw_ortho_set_batching(bool enable) { g_batch = enable; }
 
 const lv_draw_ortho_stats_t *lv_draw_ortho_get_stats(void) {
   g_stats.tile_internal = g_tile_internal;
+  g_stats.tile_pool_blocks = 0;
+  g_stats.tile_bytes = g_unit ? (uint32_t) g_unit->tile_bytes : 0;
+  if (g_unit) {
+    for (int i = 0; i < 4; i++) {
+      if (g_unit->tile_alloc[i])
+        g_stats.tile_pool_blocks++;
+    }
+  }
+  g_stats.tile_pool_bytes = g_stats.tile_pool_blocks * (LV_DRAW_ORTHO_TILE_BYTES + TILE_ALIGN);
   g_stats.tiles_in_turn = g_unit && g_unit->tile[1] && g_turn ? (g_helper.on && g_unit->tile[3] ? 4 : 2) : 1;
   g_stats.cores = g_helper.on ? 2 : 1;
 #if ORTHO_HELPER == 2
