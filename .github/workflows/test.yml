@@ -152,14 +152,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: [waveshare, tab5]
+        board: [waveshare, waveshare-fork, tab5]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Install official ESPHome dev for Waveshare
-        if: matrix.board == 'waveshare'
+      - name: Install ESPHome dev for both Waveshare variants
+        if: matrix.board != 'tab5'
         run: pip install "git+https://github.com/esphome/esphome@dev"
       - name: Install release for the unchanged Tab5 fork fixture
         if: matrix.board == 'tab5'
