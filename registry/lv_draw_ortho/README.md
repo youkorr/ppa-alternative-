@@ -43,6 +43,22 @@ These are integration measurements, not guaranteed throughput of the standalone 
 
 Independent [Espressif evaluation of the earlier architecture](https://github.com/espressif/esp-iot-solution/pull/818#issuecomment-6905631416) measured 29.5 to 60.9 and 25.0 to 38.8 image refreshes/s, with mean CPU load falling from about 39% to 2% in that image workload. This is historical architecture evidence, not a benchmark of 0.3.0 or an endorsement by Espressif.
 
+### CPU utilization follow-up (4 December 2026)
+
+A second run of the same optimized native ESPHome dashboard benchmark added FreeRTOS run-time counters sampled every five seconds. The CPU mean is system-wide non-idle time averaged across both cores, including network and ESPHome activity. The renderer is configured for one serialized rendering core.
+
+| Workload | LVGL refreshes/s | Core 0 | Core 1 | CPU mean |
+| --- | ---: | ---: | ---: | ---: |
+| Final idle | 0.00 | 0.15% | 1.33% | 0.74% |
+| Partial dashboard | 30.15 | 0.47% | 35.36% | 17.91% |
+| Full redraw, automatic | 23.05 | 0.53% | 57.91% | 29.22% |
+| Full redraw, synchronous | 29.89 | 0.43% | 74.81% | 37.62% |
+| Return to automatic | 22.95 | 0.84% | 58.12% | 29.48% |
+
+Clean windows only. Full synchronous render averaged 26.34 ms, native presentation approximately 0.142 ms, zero intermediate panel row copies and reported sync=0 KiB. Representative free SRAM 346.0 KiB (largest block 224 KiB), PSRAM 27.25 MiB. All five logged heap checks passed. The supplied follow-up log ends around 165 seconds, before the final COMPLETE marker; the previous completed three-minute run remains the primary validation.
+
+The near-idle core 0 in this workload is useful evidence of CPU headroom, not proof of concurrent camera, audio or network throughput. These measurements apply to the complete ESPHome integration with native triple buffering, PPA and the optional single-context profile; they are not standalone-package guarantees or a matched comparison with the official Espressif adapter. Explicit synchronous refresh is an application choice, not a change to default LVGL scheduling. See [ESPHome CPU evidence](https://github.com/esphome/esphome/pull/23799) and [Espressif follow-up](https://github.com/espressif/esp-iot-solution/pull/818#issuecomment-7397016339).
+
 ## License
 
 MIT. This is an independently maintained component, not an official Espressif component.
