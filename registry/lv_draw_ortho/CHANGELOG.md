@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.3.0-rc.2 (unpublished standalone candidate)
+## 0.3.0
+
+* Promote the exact RC2 renderer sources, retaining all safety and allocation contracts.
+* Document the completed native ESPHome RC2 benchmark: 30.09 partial, 23.20 automatic full-screen and 29.91 synchronous full-screen refreshes/s (integration-specific).
+* Preserve default LVGL scheduling and the optional single-context compact gradient.
+* Migration: the separate video helper is no longer packaged; check fallible initialization and sync takeover return values.
+
+## 0.3.0-rc.2
 
 * Reuse the ordered tile job list prepared during the intersection pass.
 * Add opt-in compact RGB565 vertical gradients for LVGL 9.6 / LV_OS_NONE.

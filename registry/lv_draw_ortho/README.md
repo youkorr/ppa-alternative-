@@ -1,6 +1,6 @@
-# lv_draw_ortho — v0.3.0-rc.2
+# lv_draw_ortho — v0.3.0
 
-Independent MIT-licensed ESP-IDF component for ESP32-P4 and LVGL 9.5/9.6 (IDF 5.5–6.1). Unpublished candidate. Built on the safety-hardened standalone RC1, not a copy of the experimental ESPHome renderer. Fallible initialization, bounded worker joins, atomic completion counters and fail-closed unresolved DMA ownership are retained. The standalone component does not own native DSI buffers, include camera/video helpers, or require ESPHome.
+Independent MIT-licensed ESP-IDF component for ESP32-P4 and LVGL 9.5/9.6 (IDF 5.5–6.1). Stable-version source, identical renderer implementation to v0.3.0-rc.2. Built on the safety-hardened standalone RC1. Fallible initialization, bounded worker joins, atomic completion counters and fail-closed unresolved DMA ownership are retained. The standalone component does not own native DSI buffers, include camera/video helpers, or require ESPHome.
 
 ## Configuration
 
@@ -9,6 +9,7 @@ Before initializing, optionally select the low-memory policy:
 ```c
 if (!lv_draw_ortho_configure(1, 2, 32768, 4096) || !lv_draw_ortho_init()) {
     /* Keep the application on its existing LVGL rendering path. */
+    return; /* from the application's Ortho initialization routine */
 }
 ```
 
@@ -16,6 +17,32 @@ Arguments: maximum allocated blocks, pipeline tile count, minimum pixels per pai
 
 Ordered local tile jobs are enabled by default; define LV_DRAW_ORTHO_COMPACT_JOBS=0 to retain the old second scan. At most 128 bytes of indices plus a count per live tile with the default 64-job batch. No added dynamic allocation. The optional LV_DRAW_ORTHO_COMPACT_GRADIENT=1 build definition enables a 4096-byte RGB565 vertical color table (plus key), only on LVGL 9.6 with LV_OS_NONE, single serialized rendering context, and complex software drawing. Other configurations leave it disabled; LVGL 9.5 and FreeRTOS-backed multi-core callers keep the normal gradient renderer. Unsupported shapes, formats and alpha fall back to LVGL. The component does not change the application's LVGL OS setting. For the synchronous mono profile the consuming application may set LV_DRAW_SW_SHADOW_CACHE_SIZE=48 consistently in its LVGL configuration; do not enable LVGL's shared shadow cache with concurrent draw contexts.
 
-## Validation and release boundary
+## Migration from 0.2.0
 
-See [consolidation report](https://github.com/youkorr/ppa-alternative-/blob/release/ortho-v0.3.0-rc2/docs/validation/ortho-v03-consolidation-2026-12-03.md). The selected ESPHome experimental configuration measured 27.12 FPS in a forced-full-screen dashboard on Waveshare 7B, with 342.77 KiB free SRAM and 30.20 FPS for partial updates. That firmware uses the native triple-buffer presentation path. These are **not measurements of this standalone package**. 30 FPS full-screen was not reached. The later 27.47 FPS experiment is not imported: its extra shadow cache and occlusion counters showed no useful hits, and it cost 20.48 KiB more SRAM. PSRAM pixel cache also excluded. The standalone candidate needs its own compile and pixel-comparison checks, and exact package hardware validation before stable release. No change to ESPHome PR #23340 or #23332. No claim of performance parity with Espressif's adapter.
+- Check the boolean return from `lv_draw_ortho_init()` and `lv_draw_ortho_take_sync()` before taking framebuffer ownership.
+- The standalone package no longer ships the separate `lv_draw_ortho_video.h/.c` helper. Applications using it should stay on 0.2.0 or migrate to their own integration. Regular image rendering and the PPA tile loan API remain available.
+- The low-memory policy is optional; legacy allocation defaults are preserved. No new camera or display-driver dependency is added.
+- The display adapter remains responsible for buffer ownership and DMA fences. Never reuse a submitted buffer without a confirmed fence.
+
+## Validation and performance
+
+The renderer source files and example are unchanged from [RC2 ea4f066](https://github.com/youkorr/ppa-alternative-/tree/ea4f066c009cacae1466cf01e1318806cb125907/registry/lv_draw_ortho). RC2 passed packaged-example builds on ESP-IDF 5.5.6 and 6.1.1 and standalone pixel comparisons on LVGL 9.5/9.6, including the compact-gradient and multi-core profiles ([CI](https://github.com/youkorr/ppa-alternative-/actions/runs/47169827705)).
+
+The full ESPHome rendering pipeline, using this exact RC2 renderer, native triple-buffer presentation, PPA and the optional single-context gradient/shadow-cache profile, was tested on a Waveshare 7B on 4 December 2026 (1024x600 RGB565, rotation 180, configured CPU 360 MHz and PSRAM 200 MHz).
+
+| Integration benchmark | Measured refreshes/s |
+| --- | ---: |
+| Partial dashboard | 30.09 |
+| Full redraw, automatic refresh | 23.20 |
+| Full redraw, explicit synchronous refresh | 29.91 |
+| Return to automatic refresh | 23.18 |
+
+Full-frame rendering averaged about 26.15 ms. The three-minute run completed all 19 samples with zero heap integrity errors; free internal heap was about 351.7 KiB and largest internal block 228 KiB. No intermediate panel row copies were reported. See [tested integration](https://github.com/youkorr/esphome/commit/5c452943066dcd2e721f08e64035bd38aaa2eb80) and [ESPHome PR #23799](https://github.com/esphome/esphome/pull/23799).
+
+These are integration measurements, not guaranteed throughput of the standalone package on arbitrary hardware. Synchronous refresh is a benchmark/application choice, not a package-wide scheduling change. Earlier [30-minute endurance measurements](https://github.com/youkorr/ppa-alternative-/blob/3e528001eb67905eaf27e8c0a17d2446690aa27d/docs/validation/ortho-v0.3-waveshare-2026-12-03.md) use distinct experimental firmware. The standalone example has not been separately validated on hardware for this release.
+
+Independent [Espressif evaluation of the earlier architecture](https://github.com/espressif/esp-iot-solution/pull/818#issuecomment-6905631416) measured 29.5 to 60.9 and 25.0 to 38.8 image refreshes/s, with mean CPU load falling from about 39% to 2% in that image workload. This is historical architecture evidence, not a benchmark of 0.3.0 or an endorsement by Espressif.
+
+## License
+
+MIT. This is an independently maintained component, not an official Espressif component.
