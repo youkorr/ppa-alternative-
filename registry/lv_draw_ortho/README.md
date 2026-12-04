@@ -49,13 +49,16 @@ A second run of the same optimized native ESPHome dashboard benchmark added Free
 
 | Workload | LVGL refreshes/s | Core 0 | Core 1 | CPU mean |
 | --- | ---: | ---: | ---: | ---: |
-| Final idle | 0.00 | 0.15% | 1.33% | 0.74% |
+| Initial idle | 0.00 | 0.10% | 1.34% | 0.72% |
 | Partial dashboard | 30.15 | 0.47% | 35.36% | 17.91% |
 | Full redraw, automatic | 23.05 | 0.53% | 57.91% | 29.22% |
 | Full redraw, synchronous | 29.89 | 0.43% | 74.81% | 37.62% |
 | Return to automatic | 22.95 | 0.84% | 58.12% | 29.48% |
+| Final idle | 0.00 | 0.17% | 1.35% | 0.76% |
 
-Clean windows only. Full synchronous render averaged 26.34 ms, native presentation approximately 0.142 ms, zero intermediate panel row copies and reported sync=0 KiB. Representative free SRAM 346.0 KiB (largest block 224 KiB), PSRAM 27.25 MiB. All five logged heap checks passed. The supplied follow-up log ends around 165 seconds, before the final COMPLETE marker; the previous completed three-minute run remains the primary validation.
+CPU averages in active phases use four consecutive five-second samples ending at phase offsets 10, 15, 20 and 25 seconds; refresh rates use the first two clean 10-second windows. Initial idle uses three samples ending at 20, 25 and 30 seconds; final idle uses four samples ending at 160, 165, 170 and 175 seconds from benchmark start.
+
+Clean windows only. Full synchronous render averaged 26.34 ms, native presentation approximately 0.142 ms, zero intermediate panel row copies and reported sync=0 KiB. Representative free SRAM 346.0 KiB (largest block 224 KiB), PSRAM 27.25 MiB. The complete 180-second CPU-instrumented run reached `COMPLETE samples=19 heap_errors=0 SRAM_delta=-800 PSRAM_delta=104`. All seven logged heap integrity checks passed; final idle returned to zero refreshes with mean CPU utilization 0.76%. Final free internal heap was 354372 bytes (346.07 KiB), largest block 229376 bytes (224 KiB), and PSRAM 28571976 bytes (27.25 MiB). The cumulative renderer counters were 47,809 tiles, 293,157 compact jobs, 45,996 gradient hits after one build, and 2,928,111 of 2,928,137 turned KiB processed by PPA (99.9991%). This is a completed short performance/CPU validation, not a long-duration endurance test.
 
 The near-idle core 0 in this workload is useful evidence of CPU headroom, not proof of concurrent camera, audio or network throughput. These measurements apply to the complete ESPHome integration with native triple buffering, PPA and the optional single-context profile; they are not standalone-package guarantees or a matched comparison with the official Espressif adapter. Explicit synchronous refresh is an application choice, not a change to default LVGL scheduling. See [ESPHome CPU evidence](https://github.com/esphome/esphome/pull/23799) and [Espressif follow-up](https://github.com/espressif/esp-iot-solution/pull/818#issuecomment-7397016339).
 
