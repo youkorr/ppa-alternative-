@@ -1,6 +1,6 @@
 # lv_draw_ortho — v0.3.0
 
-Independent MIT-licensed ESP-IDF component for ESP32-P4 and LVGL 9.5/9.6 (IDF 5.5–6.1). Stable-version source, identical renderer implementation to v0.3.0-rc.2. Built on the safety-hardened standalone RC1. Fallible initialization, bounded worker joins, atomic completion counters and fail-closed unresolved DMA ownership are retained. The standalone component does not own native DSI buffers, include camera/video helpers, or require ESPHome.
+Independent MIT-licensed ESP-IDF component for ESP32-P4 and LVGL 9.5/9.6 (IDF 5.5–6.1). The 0.3.0 renderer is v0.3.0-rc.2's; this tree adds LVGL 10 (master) support on top of it, see below. Built on the safety-hardened standalone RC1. Fallible initialization, bounded worker joins, atomic completion counters and fail-closed unresolved DMA ownership are retained. The standalone component does not own native DSI buffers, include camera/video helpers, or require ESPHome.
 
 ## Configuration
 
@@ -50,7 +50,7 @@ the CPU each frame), not a ceiling of the rotation.
 
 ## Validation and performance
 
-The renderer source files and example are unchanged from [RC2 ea4f066](https://github.com/youkorr/ppa-alternative-/tree/ea4f066c009cacae1466cf01e1318806cb125907/registry/lv_draw_ortho). RC2 passed packaged-example builds on ESP-IDF 5.5.6 and 6.1.1 and standalone pixel comparisons on LVGL 9.5/9.6, including the compact-gradient and multi-core profiles ([CI](https://github.com/youkorr/ppa-alternative-/actions/runs/47169827705)).
+The 0.3.0 release's renderer source files and example are unchanged from [RC2 ea4f066](https://github.com/youkorr/ppa-alternative-/tree/ea4f066c009cacae1466cf01e1318806cb125907/registry/lv_draw_ortho). RC2 passed packaged-example builds on ESP-IDF 5.5.6 and 6.1.1 and standalone pixel comparisons on LVGL 9.5/9.6, including the compact-gradient and multi-core profiles ([CI](https://github.com/youkorr/ppa-alternative-/actions/runs/47169827705)). The LVGL 10 additions after it leave the LVGL 9 code path unchanged apart from the name of the task type.
 
 The full ESPHome rendering pipeline, using this exact RC2 renderer, native triple-buffer presentation, PPA and the optional single-context gradient/shadow-cache profile, was tested on a Waveshare 7B on 4 December 2026 (1024x600 RGB565, rotation 180, configured CPU 360 MHz and PSRAM 200 MHz).
 

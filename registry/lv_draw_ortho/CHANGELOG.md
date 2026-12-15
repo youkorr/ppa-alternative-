@@ -16,8 +16,8 @@
   drawn. It passes pixel-exact on 9.5.0, 9.6.0 and master d403cb9, with
   ASan and UBSan clean.
 * Measured on an M5Stack Tab5 with one firmware built on LVGL 9.6.0 and on
-  master: 48.2 and 12.0 frames per second on both (interface, whole screen
-  redrawn every frame), every counter equal. `test/tab5_lvgl_master` is that
+  master: 48.2 frames per second for the interface and 12.0 for the whole
+  screen redrawn every frame, on both, every counter equal. `test/tab5_lvgl_master` is that
   firmware.
 * FreeRTOS with LVGL master: the second core's task no longer reads
   `LV_DRAW_THREAD_STACK_SIZE`, which LVGL 10 removed with its draw threads.
