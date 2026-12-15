@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 youkorr
+# Part of ppa-alternative: https://github.com/youkorr/ppa-alternative-
+dependencies:
+  idf: ">=5.5.6,<6.2"
+  # LVGL master, pinned to the commit the port's pixel test passes on.
+  lvgl/lvgl:
+    git: https://github.com/lvgl/lvgl.git
+    version: d403cb9014fa8812cf890880a255cadae77f5ddb
+  # The Tab5's panel (ESPHome's model M5Stack-Tab5) and the IO expander
+  # that holds it in reset.
+  espressif/esp_lcd_ili9881c: "^1"
+  espressif/esp_io_expander_pi4ioe5v6408: "^1"

@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 youkorr
+# Part of ppa-alternative: https://github.com/youkorr/ppa-alternative-
+#
+# The M5Stack Tab5 test of lv_draw_ortho on LVGL master (test/tab5_lvgl_master):
+# one .bin to write at 0x0. At boot the serial log names the LVGL version,
+# then every 5 seconds the scene showing, the frames per second that reached
+# the panel and what lv_draw_ortho did.
+name: Tab5 test firmware on LVGL master
+on:
+  push:
+    paths:
+      - "test/tab5_lvgl_master/**"
+      - "registry/lv_draw_ortho/src/**"
+      - ".github/workflows/tab5-lvgl-master.yml"
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container: espressif/idf:v5.5.6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: bash
+        run: |
+          set -e
+          . "$IDF_PATH/export.sh" > /dev/null
+          cd test/tab5_lvgl_master
+          idf.py set-target esp32p4
+          idf.py build
+          grep -E "^CONFIG_LV_DRAW_TRANSFORM_USE_MATRIX=y" sdkconfig
+          grep -E "^CONFIG_CACHE_L2_CACHE_LINE_128B=y" sdkconfig
+          grep -E "define LVGL_VERSION_MAJOR 10" managed_components/lvgl__lvgl/include/lvgl/lv_version.h
+          cd build
+          python -m esptool --chip esp32p4 merge_bin -o "$GITHUB_WORKSPACE/tab5-lvgl-master.bin" @flash_args
+          ls -la "$GITHUB_WORKSPACE/tab5-lvgl-master.bin"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tab5-lvgl-master
+          path: tab5-lvgl-master.bin
