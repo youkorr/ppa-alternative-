@@ -1,6 +1,6 @@
 # lv_draw_ortho — v0.3.0
 
-Independent MIT-licensed ESP-IDF component for ESP32-P4 and LVGL 9.5/9.6 (IDF 5.5–6.1). Stable-version source, identical renderer implementation to v0.3.0-rc.2. Built on the safety-hardened standalone RC1. Fallible initialization, bounded worker joins, atomic completion counters and fail-closed unresolved DMA ownership are retained. The standalone component does not own native DSI buffers, include camera/video helpers, or require ESPHome.
+Independent MIT-licensed ESP-IDF component for ESP32-P4 and LVGL 9.5/9.6 (IDF 5.5–6.1). The 0.3.0 renderer is v0.3.0-rc.2's; this tree adds LVGL 10 (master) support on top of it, see below. Built on the safety-hardened standalone RC1. Fallible initialization, bounded worker joins, atomic completion counters and fail-closed unresolved DMA ownership are retained. The standalone component does not own native DSI buffers, include camera/video helpers, or require ESPHome.
 
 ## Configuration
 
@@ -24,9 +24,33 @@ Ordered local tile jobs are enabled by default; define LV_DRAW_ORTHO_COMPACT_JOB
 - The low-memory policy is optional; legacy allocation defaults are preserved. No new camera or display-driver dependency is added.
 - The display adapter remains responsible for buffer ownership and DMA fences. Never reuse a submitted buffer without a confirmed fence.
 
+## LVGL 10 (master)
+
+LVGL master has no draw tasks: each descriptor is handed to the main draw
+unit and forgotten when the call returns. On it, lv_draw_ortho copies what is
+drawn on a turned layer into a queue and draws the queue in runs when LVGL asks
+the units to finish, so each tile is still turned once; upright layers go to
+the unit created before it. Call `lv_draw_ortho_init()` after the other draw
+units. Not yet on the registry: LVGL 10 is unreleased.
+
+Measured on an M5Stack Tab5 (ILI9881C, landscape, two panel frame buffers in
+DIRECT mode, PPA turner, two cores) with the same firmware built twice,
+[test/tab5_lvgl_master](../../test/tab5_lvgl_master), only LVGL changing:
+
+| scene | LVGL 9.6.0 | LVGL master d403cb9 |
+|---|---|---|
+| interface (cards, arcs, a spinner) | 48.2 fps | 48.2 fps |
+| whole screen redrawn every frame | 12.0 fps | 12.0 fps |
+
+Every counter matched as well: per 5 s of full screen, 1769 tiles (854 on the
+second core), 61 runs, 109 800 KiB turned by the PPA, about 1 s waiting for it
+-- one turn of the 1280x720 screen per frame on both. The full-screen figure
+is this scene's (six cards with 24 px shadows, arcs, a gradient, all drawn by
+the CPU each frame), not a ceiling of the rotation.
+
 ## Validation and performance
 
-The renderer source files and example are unchanged from [RC2 ea4f066](https://github.com/youkorr/ppa-alternative-/tree/ea4f066c009cacae1466cf01e1318806cb125907/registry/lv_draw_ortho). RC2 passed packaged-example builds on ESP-IDF 5.5.6 and 6.1.1 and standalone pixel comparisons on LVGL 9.5/9.6, including the compact-gradient and multi-core profiles ([CI](https://github.com/youkorr/ppa-alternative-/actions/runs/47169827705)).
+The 0.3.0 release's renderer source files and example are unchanged from [RC2 ea4f066](https://github.com/youkorr/ppa-alternative-/tree/ea4f066c009cacae1466cf01e1318806cb125907/registry/lv_draw_ortho). RC2 passed packaged-example builds on ESP-IDF 5.5.6 and 6.1.1 and standalone pixel comparisons on LVGL 9.5/9.6, including the compact-gradient and multi-core profiles ([CI](https://github.com/youkorr/ppa-alternative-/actions/runs/47169827705)). The LVGL 10 additions after it leave the LVGL 9 code path unchanged apart from the name of the task type.
 
 The full ESPHome rendering pipeline, using this exact RC2 renderer, native triple-buffer presentation, PPA and the optional single-context gradient/shadow-cache profile, was tested on a Waveshare 7B on 4 December 2026 (1024x600 RGB565, rotation 180, configured CPU 360 MHz and PSRAM 200 MHz).
 

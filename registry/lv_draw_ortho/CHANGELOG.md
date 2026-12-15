@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+* LVGL 10 (master): the unit uses the per-descriptor draw callbacks that
+  replaced draw tasks. Descriptors on a turned layer are copied (with their
+  text, line points and file or symbol image sources) and drawn in runs when
+  LVGL asks the units to finish, so a screen is still turned once per tile;
+  descriptors on upright layers go straight to the unit created before it.
+  Call `lv_draw_ortho_init()` after the other draw units.
+* LVGL 10 no longer widens a box shadow's bounds when it is submitted; the
+  unit widens them itself, as LVGL 9 did.
+* The LVGL 9.5 and 9.6 code paths are unchanged. The standalone pixel test
+  gained a scene with lines, an arc, plain and rotated images, and a line, a
+  triangle and a label drawn from a stack buffer that is scribbled over once
+  drawn. It passes pixel-exact on 9.5.0, 9.6.0 and master d403cb9, with
+  ASan and UBSan clean.
+* Measured on an M5Stack Tab5 with one firmware built on LVGL 9.6.0 and on
+  master: 48.2 frames per second for the interface and 12.0 for the whole
+  screen redrawn every frame, on both, every counter equal. `test/tab5_lvgl_master` is that
+  firmware.
+* FreeRTOS with LVGL master: the second core's task no longer reads
+  `LV_DRAW_THREAD_STACK_SIZE`, which LVGL 10 removed with its draw threads.
+
 ## 0.3.0
 
 * Promote the exact RC2 renderer sources, retaining all safety and allocation contracts.
