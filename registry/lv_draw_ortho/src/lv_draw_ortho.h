@@ -228,7 +228,13 @@ bool lv_draw_ortho_set_cores(uint32_t cores);
 bool lv_draw_ortho_configure(uint32_t max_blocks, uint32_t pipeline_tiles, uint32_t pair_min_pixels,
                              uint32_t fill_min_pixels);
 
-/** Create the draw unit after `lv_init()`. Returns false on allocation failure. */
+/** Create the draw unit after `lv_init()`. Returns false on allocation failure.
+ *
+ * On LVGL 10 call it after every other draw unit has been created: LVGL hands
+ * every descriptor to the unit created last, and this one passes what is not
+ * on a turned layer to the one created before it (its fallback). Turned
+ * layers' descriptors are copied and drawn in runs when LVGL asks the units
+ * to finish, before a buffer is flushed or freed. */
 bool lv_draw_ortho_init(void);
 
 void lv_draw_ortho_set_copy_cb(lv_draw_ortho_copy_cb_t cb);

@@ -44,6 +44,29 @@
 #define LV_DRAW_DSC_TYPE_VECTOR LV_DRAW_TASK_TYPE_VECTOR
 #endif
 
+#if LVGL_VERSION_MAJOR >= 10
+/* LVGL 10 has no draw tasks: a descriptor is handed to the main draw unit
+ * when it is drawn, and forgotten when the call returns. What this unit
+ * draws on a turned layer it copies into one of these, in drawing order, and
+ * draws the run of them when LVGL asks the unit to finish (before a buffer is
+ * flushed, freed or drawn into by another unit) -- the same run LVGL 9 handed
+ * over as a layer's task list, so each tile is still turned once. */
+typedef struct ortho_task ortho_task_t;
+struct ortho_task {
+  ortho_task_t *next;
+  lv_draw_dsc_type_t type;
+  void *draw_dsc;
+  lv_area_t area;
+  lv_area_t _real_area; /* what it may change: area, or a turned image's bounds */
+  lv_area_t clip_area;
+  lv_matrix_t matrix;
+  lv_layer_t *target_layer;
+  lv_opa_t opa;
+};
+#else
+typedef lv_draw_task_t ortho_task_t;
+#endif
+
 /* Any id no other unit uses. LVGL's own units count up from 1. */
 enum { DRAW_UNIT_ID_ORTHO = 79 };
 
@@ -65,7 +88,7 @@ typedef struct _job_t job_t;
 
 typedef struct {
   lv_draw_unit_t base;
-  lv_draw_task_t *task_act;
+  ortho_task_t *task_act;
   job_t *jobs; /* LV_DRAW_ORTHO_MAX_BATCH */
   /* Aligned to a cache line. The second with a turner (one is drawn while
    * the other is being turned) or a second core (each draws one); the third
@@ -84,6 +107,12 @@ typedef struct {
   /* One text draw at a time, whichever core it is on (paint_tile). */
   lv_mutex_t text_mutex;
   bool text_mutex_ready;
+#if LVGL_VERSION_MAJOR >= 10
+  /* What was handed over on a turned layer and not drawn yet, oldest first. */
+  ortho_task_t *q_head;
+  ortho_task_t *q_tail;
+  int32_t q_count;
+#endif
 } ortho_unit_t;
 
 static ortho_unit_t *g_unit;
@@ -510,7 +539,7 @@ static bool wait_ticket(uint32_t *t) {
 
 #if LVGL_VERSION_MAJOR >= 10
 /* LVGL 10 draws a descriptor onto a layer within a clip area: no task. */
-static void sw_execute_on(const lv_draw_task_t *t, lv_layer_t *layer, const lv_area_t *area, const lv_area_t *clip) {
+static void sw_execute_on(const ortho_task_t *t, lv_layer_t *layer, const lv_area_t *area, const lv_area_t *clip) {
   void *d = t->draw_dsc;
   switch (t->type) {
     case LV_DRAW_DSC_TYPE_FILL:
@@ -560,7 +589,7 @@ static void sw_execute_on(const lv_draw_task_t *t, lv_layer_t *layer, const lv_a
 }
 #else
 /* LVGL 9 draws a task: a copy of it, pointed at the layer and the clip. */
-static void sw_execute(lv_draw_task_t *t) {
+static void sw_execute(ortho_task_t *t) {
   switch (t->type) {
     case LV_DRAW_TASK_TYPE_FILL:
       lv_draw_sw_fill(t, t->draw_dsc, &t->area);
@@ -608,8 +637,8 @@ static void sw_execute(lv_draw_task_t *t) {
   }
 }
 
-static void sw_execute_on(const lv_draw_task_t *t, lv_layer_t *layer, const lv_area_t *area, const lv_area_t *clip) {
-  lv_draw_task_t copy = *t;
+static void sw_execute_on(const ortho_task_t *t, lv_layer_t *layer, const lv_area_t *area, const lv_area_t *clip) {
+  ortho_task_t copy = *t;
   copy.next = NULL;
   copy.target_layer = layer;
   copy.area = *area;
@@ -645,7 +674,7 @@ static void tile_layer(lv_layer_t *tl, lv_draw_buf_t *tb, const lv_area_t *area,
 #endif
 
 struct _job_t {
-  lv_draw_task_t *t;
+  ortho_task_t *t;
   lv_area_t todo;    /* upright: what the task may change */
   lv_area_t hole[2]; /* upright: inside `todo` but certainly not changed, or x2 < x1: a rounded
                         rectangle's middle is a cross, the rectangle less its four corners */
@@ -654,7 +683,7 @@ struct _job_t {
 /* Whether a fill paints every pixel of `tile` opaquely, so what was under the
  * tile never shows and need not be read back. */
 static bool covers(const job_t *j, const lv_area_t *tile) {
-  const lv_draw_task_t *t = j->t;
+  const ortho_task_t *t = j->t;
   if (t->type != LV_DRAW_DSC_TYPE_FILL || t->opa < LV_OPA_MAX)
     return false;
   const lv_draw_fill_dsc_t *d = t->draw_dsc;
@@ -704,7 +733,7 @@ static void cross(job_t *j, const lv_area_t *a, int32_t inset, int32_t corner, c
 }
 
 static void find_hole(job_t *j) {
-  const lv_draw_task_t *t = j->t;
+  const ortho_task_t *t = j->t;
   lv_area_set(&j->hole[0], 0, 0, -1, -1);
   j->hole[1] = j->hole[0];
   if (t->type == LV_DRAW_DSC_TYPE_BORDER) {
@@ -835,7 +864,7 @@ static uint16_t g_grad_rows[COMPACT_GRAD_ROWS];
 
 static bool compact_gradient(tile_work_t * w, const job_t * j)
 {
-    const lv_draw_task_t * t = j->t;
+    const ortho_task_t * t = j->t;
     if(t->type != LV_DRAW_DSC_TYPE_FILL || w->tb.header.cf != LV_COLOR_FORMAT_RGB565 ||
        w->target->parent != NULL || w->target->recolor.alpha != 0) return false;
     const lv_draw_fill_dsc_t * d = t->draw_dsc;
@@ -1278,7 +1307,7 @@ static void draw_pair(ortho_unit_t *u, const job_t *jobs, int32_t n, const ortho
  * for the second core put 602 pixels one level off LVGL's own. */
 static bool cut_shows(const job_t *jobs, int32_t n) {
   for (int32_t i = 0; i < n; i++) {
-    const lv_draw_task_t *t = jobs[i].t;
+    const ortho_task_t *t = jobs[i].t;
     if (t->type != LV_DRAW_DSC_TYPE_IMAGE && t->type != LV_DRAW_DSC_TYPE_LAYER)
       continue;
     const lv_draw_image_dsc_t *d = t->draw_dsc;
@@ -1377,15 +1406,15 @@ static void draw_jobs(ortho_unit_t *u, const job_t *jobs, int32_t n, const ortho
 /* Fast paths                                                               */
 /* ------------------------------------------------------------------------ */
 
-static bool plain_image(const lv_draw_task_t *t, const lv_image_dsc_t **src_out);
+static bool plain_image(const ortho_task_t *t, const lv_image_dsc_t **src_out);
 
 /* Whether a task later in the same layer is an opaque picture that will cover
  * all of `todo`: then nothing drawn there before it can show, and a screen's
  * background under a full-screen picture -- a wallpaper, a camera frame drawn
  * by LVGL -- is a whole frame buffer written for nothing. Only tasks already
  * in the list are looked at; one not added yet, and the fill is drawn. */
-static bool hidden_later(const lv_draw_task_t *t, const lv_area_t *todo) {
-  for (const lv_draw_task_t *c = t->next; c; c = c->next) {
+static bool hidden_later(const ortho_task_t *t, const lv_area_t *todo) {
+  for (const ortho_task_t *c = t->next; c; c = c->next) {
     const lv_image_dsc_t *img;
     if (c->target_layer != t->target_layer || !plain_image(c, &img))
       continue;
@@ -1407,9 +1436,9 @@ static bool hidden_later(const lv_draw_task_t *t, const lv_area_t *todo) {
  * hidden_later() cannot call hidden: before this the whole rectangle was
  * filled under the picture every frame (an 800x600 canvas: about 950 KB the
  * PPA wrote for a ring five pixels wide, then turned the picture over). */
-static bool covered_later(const lv_draw_task_t *t, const lv_area_t *todo, lv_area_t *out) {
+static bool covered_later(const ortho_task_t *t, const lv_area_t *todo, lv_area_t *out) {
   int64_t best = 0;
-  for (const lv_draw_task_t *c = t->next; c; c = c->next) {
+  for (const ortho_task_t *c = t->next; c; c = c->next) {
     const lv_image_dsc_t *img;
     if (c->target_layer != t->target_layer || !plain_image(c, &img))
       continue;
@@ -1446,7 +1475,7 @@ static int32_t area_minus(const lv_area_t *a, const lv_area_t *b, lv_area_t out[
 
 /* A solid fill turned is the fill of the turned rectangle: a corner radius is
  * the same on every side, so nothing about it changes. */
-static bool try_fill(lv_draw_task_t *t, const ortho_t *o, const lv_area_t *todo) {
+static bool try_fill(ortho_task_t *t, const ortho_t *o, const lv_area_t *todo) {
   if (t->type != LV_DRAW_DSC_TYPE_FILL)
     return false;
   lv_draw_fill_dsc_t *dsc = t->draw_dsc;
@@ -1505,7 +1534,7 @@ static bool try_fill(lv_draw_task_t *t, const ortho_t *o, const lv_area_t *todo)
   return true;
 }
 
-static bool plain_image(const lv_draw_task_t *t, const lv_image_dsc_t **src_out) {
+static bool plain_image(const ortho_task_t *t, const lv_image_dsc_t **src_out) {
   if (t->type != LV_DRAW_DSC_TYPE_IMAGE)
     return false;
   const lv_draw_image_dsc_t *d = t->draw_dsc;
@@ -1708,7 +1737,7 @@ static bool cache_room(size_t bytes, const cached_t *keep) {
 /* Whether the cache will draw this picture, now or once it has turned it: a
  * picture it may keep and has not found too big, on a display that is
  * turned. Asks only; cache_slot is what remembers. */
-static bool cache_takes(const lv_draw_task_t *t, const lv_image_dsc_t *img) {
+static bool cache_takes(const ortho_task_t *t, const lv_image_dsc_t *img) {
   ortho_t o;
   lv_display_rotation_t rot;
   if (g_cache_budget == 0 || !image_constant(img))
@@ -1763,7 +1792,7 @@ static bool cache_fill(cached_t *c, const ortho_t *o, const lv_image_dsc_t *img,
 }
 
 /* A picture drawn from its turned copy: true when it was. */
-static bool try_cached(lv_draw_task_t *t, const ortho_t *o, const lv_image_dsc_t *img, int32_t sstride,
+static bool try_cached(ortho_task_t *t, const ortho_t *o, const lv_image_dsc_t *img, int32_t sstride,
                        const lv_area_t *parts, int32_t np) {
   lv_display_rotation_t rot;
   if (!ortho_rotation(o, &rot))
@@ -1797,7 +1826,7 @@ static bool try_cached(lv_draw_task_t *t, const ortho_t *o, const lv_image_dsc_t
   return true;
 }
 
-static bool try_image(lv_draw_task_t *t, const ortho_t *o, const lv_area_t *todo) {
+static bool try_image(ortho_task_t *t, const ortho_t *o, const lv_area_t *todo) {
   const lv_image_dsc_t *img;
   if (!plain_image(t, &img))
     return false;
@@ -1871,7 +1900,7 @@ static bool try_image(lv_draw_task_t *t, const ortho_t *o, const lv_area_t *todo
  * whole clip area would turn every pixel of a screen for one word. A glyph
  * cannot reach further than a line height from the text it belongs to, so
  * that is the margin. */
-static void widen_for_glyphs(const lv_draw_task_t *t, lv_area_t *area) {
+static void widen_for_glyphs(const ortho_task_t *t, lv_area_t *area) {
   const lv_font_t *font = NULL;
   if (t->type == LV_DRAW_DSC_TYPE_LABEL)
     font = ((const lv_draw_label_dsc_t *) t->draw_dsc)->font;
@@ -1884,7 +1913,7 @@ static void widen_for_glyphs(const lv_draw_task_t *t, lv_area_t *area) {
 }
 
 /* What a task may change, upright, inside the buffer; false if nothing. */
-static bool task_todo(const lv_draw_task_t *t, const ortho_t *o, lv_area_t *todo) {
+static bool task_todo(const ortho_task_t *t, const ortho_t *o, lv_area_t *todo) {
   lv_area_t buf_up, real = t->_real_area;
   widen_for_glyphs(t, &real);
   if (!lv_area_intersect(todo, &real, &t->clip_area))
@@ -1908,7 +1937,7 @@ static bool task_todo(const lv_draw_task_t *t, const ortho_t *o, lv_area_t *todo
 #define LV_DRAW_ORTHO_ALONE_BYTES (32 * 1024)
 #endif
 /* A picture big enough to go alone, with its pixels in the flash. */
-static bool big_in_flash(const lv_draw_task_t *t) {
+static bool big_in_flash(const ortho_task_t *t) {
   const lv_image_dsc_t *img;
   if (!plain_image(t, &img) || (img->header.flags & LV_DRAW_ORTHO_IMAGE_FLAG_NATIVE))
     return false;
@@ -1917,7 +1946,7 @@ static bool big_in_flash(const lv_draw_task_t *t) {
          in_flash(img);
 }
 
-static bool fast_alone(const lv_draw_task_t *t) {
+static bool fast_alone(const ortho_task_t *t) {
   const lv_image_dsc_t *img;
   if (!g_fast)
     return false;
@@ -1937,7 +1966,7 @@ static bool fast_alone(const lv_draw_task_t *t) {
   return true;
 }
 
-static void execute_alone(ortho_unit_t *u, lv_draw_task_t *t) {
+static void execute_alone(ortho_unit_t *u, ortho_task_t *t) {
   ortho_t o;
   if (!ortho_from_matrix(&t->matrix, &o)) {
     g_stats.tasks_refused++;
@@ -1957,11 +1986,12 @@ static void execute_alone(ortho_unit_t *u, lv_draw_task_t *t) {
   draw_jobs(u, &j, 1, &o);
 }
 
-static bool same_matrix(const lv_draw_task_t *a, const lv_draw_task_t *b) {
+static bool same_matrix(const ortho_task_t *a, const ortho_task_t *b) {
   return lv_memcmp(&a->matrix, &b->matrix, sizeof(lv_matrix_t)) == 0;
 }
 
-static int32_t evaluate(lv_draw_unit_t *draw_unit, lv_draw_task_t *task) {
+#if LVGL_VERSION_MAJOR < 10
+static int32_t evaluate(lv_draw_unit_t *draw_unit, ortho_task_t *task) {
   LV_UNUSED(draw_unit);
   ortho_t o;
   if (!ortho_from_matrix(&task->matrix, &o))
@@ -2001,7 +2031,7 @@ static int32_t dispatch(lv_draw_unit_t *draw_unit, lv_layer_t *layer) {
   if (u->task_act)
     return 0;
 
-  lv_draw_task_t *t = lv_draw_get_available_task(layer, NULL, DRAW_UNIT_ID_ORTHO);
+  ortho_task_t *t = lv_draw_get_available_task(layer, NULL, DRAW_UNIT_ID_ORTHO);
   if (t == NULL)
     return LV_DRAW_UNIT_IDLE;
 
@@ -2010,7 +2040,7 @@ static int32_t dispatch(lv_draw_unit_t *draw_unit, lv_layer_t *layer) {
    * complete (or a batch is full) turns them once. */
   if (!layer->all_tasks_added && g_batch) {
     int32_t waiting = 0;
-    for (lv_draw_task_t *c = t; c; c = c->next) {
+    for (ortho_task_t *c = t; c; c = c->next) {
       if (c->state == LV_DRAW_TASK_STATE_WAITING && c->preferred_draw_unit_id == DRAW_UNIT_ID_ORTHO)
         waiting++;
     }
@@ -2022,14 +2052,14 @@ static int32_t dispatch(lv_draw_unit_t *draw_unit, lv_layer_t *layer) {
 
   /* A batch is a run of tasks with nothing unfinished before it, so drawing
    * them in list order is the order LVGL itself would have drawn them. */
-  lv_draw_task_t *head = layer->draw_task_head;
+  ortho_task_t *head = layer->draw_task_head;
   while (head && head->state == LV_DRAW_TASK_STATE_FINISHED)
     head = head->next;
 
   ortho_t o;
   int32_t n = 0;
   if (g_batch && head == t && !fast_alone(t) && ortho_from_matrix(&t->matrix, &o)) {
-    for (lv_draw_task_t *c = t; c && n < LV_DRAW_ORTHO_MAX_BATCH; c = c->next) {
+    for (ortho_task_t *c = t; c && n < LV_DRAW_ORTHO_MAX_BATCH; c = c->next) {
       if (c->state != LV_DRAW_TASK_STATE_WAITING || c->preferred_draw_unit_id != DRAW_UNIT_ID_ORTHO)
         break;
       if (fast_alone(c) || !same_matrix(c, t))
@@ -2057,7 +2087,7 @@ static int32_t dispatch(lv_draw_unit_t *draw_unit, lv_layer_t *layer) {
   /* Drop the tasks with nothing to draw from the jobs, keep them finished. */
   int32_t m = 0;
   for (int32_t i = 0; i < n; i++) {
-    lv_draw_task_t *c = u->jobs[i].t;
+    ortho_task_t *c = u->jobs[i].t;
     c->state = LV_DRAW_TASK_STATE_IN_PROGRESS;
     c->draw_unit = draw_unit;
     if (u->jobs[i].todo.x2 < u->jobs[i].todo.x1)
@@ -2073,13 +2103,536 @@ static int32_t dispatch(lv_draw_unit_t *draw_unit, lv_layer_t *layer) {
     draw_jobs(u, u->jobs, m, &o);
   g_stats.batches++;
   /* jobs[] was compacted, so walk the list again for the states. */
-  lv_draw_task_t *c = t;
+  ortho_task_t *c = t;
   for (int32_t i = 0; i < n; i++, c = c->next)
     c->state = LV_DRAW_TASK_STATE_FINISHED;
   u->task_act = NULL;
   lv_draw_dispatch_request();
   return n;
 }
+#else
+/* ------------------------------------------------------------------------ */
+/* LVGL 10: a descriptor at a time, and a queue for the turned layers       */
+/* ------------------------------------------------------------------------ */
+
+/* LVGL 10 hands every descriptor to the main unit, this one, and forgets it
+ * when the call returns. A turned layer's are copied into the queue, in the
+ * order they came, and drawn as LVGL 9's task list was: in runs through one
+ * set of tiles. LVGL asks for them (finish_cb) before a buffer is flushed,
+ * freed, or read by the CPU, and before a unit below draws something this one
+ * did not take. Everything on an upright layer goes straight down the
+ * fallback chain, as it would without this unit. */
+
+/* The layers this unit draws: turned ones, and the display's own while a
+ * window has to be kept clear in it. */
+static bool layer_turned(const lv_layer_t *layer) {
+  ortho_t o;
+  if (!ortho_from_matrix(&layer->matrix, &o))
+    return false;
+  return !ortho_is_identity(&o) || has_window(layer);
+}
+
+/* How big a kept copy of each descriptor is; 0 for what is never kept. A
+ * vector descriptor points at its caller's path list, so it is drawn at once. */
+static size_t dsc_bytes(lv_draw_dsc_type_t type) {
+  switch (type) {
+    case LV_DRAW_DSC_TYPE_FILL:
+      return sizeof(lv_draw_fill_dsc_t);
+    case LV_DRAW_DSC_TYPE_BORDER:
+      return sizeof(lv_draw_border_dsc_t);
+    case LV_DRAW_DSC_TYPE_BOX_SHADOW:
+      return sizeof(lv_draw_box_shadow_dsc_t);
+    case LV_DRAW_DSC_TYPE_LETTER:
+      return sizeof(lv_draw_letter_dsc_t);
+    case LV_DRAW_DSC_TYPE_LABEL:
+      return sizeof(lv_draw_label_dsc_t);
+    case LV_DRAW_DSC_TYPE_IMAGE:
+    case LV_DRAW_DSC_TYPE_LAYER:
+      return sizeof(lv_draw_image_dsc_t);
+    case LV_DRAW_DSC_TYPE_ARC:
+      return sizeof(lv_draw_arc_dsc_t);
+    case LV_DRAW_DSC_TYPE_LINE:
+      return sizeof(lv_draw_line_dsc_t);
+    case LV_DRAW_DSC_TYPE_BLUR:
+      return sizeof(lv_draw_blur_dsc_t);
+    case LV_DRAW_DSC_TYPE_TRIANGLE:
+      return sizeof(lv_draw_triangle_dsc_t);
+    case LV_DRAW_DSC_TYPE_MASK_RECTANGLE:
+      return sizeof(lv_draw_mask_rect_dsc_t);
+    default:
+      return 0;
+  }
+}
+
+/* What the software renderer draws here, through the tiles. */
+static bool sw_draws(lv_draw_dsc_type_t type) {
+  if (dsc_bytes(type))
+    return true;
+#if LV_USE_VECTOR_GRAPHIC && LV_USE_THORVG
+  if (type == LV_DRAW_DSC_TYPE_VECTOR)
+    return true;
+#endif
+  return false;
+}
+
+/* The area LVGL 9 gave the task for the same descriptor. LVGL 10 passes it
+ * where the descriptor has coordinates; for the rest these are the bounds
+ * lv_draw_line, lv_draw_triangle, lv_draw_mask_rect and lv_draw_vector
+ * submit with, worked out the same way. */
+static void dsc_area(lv_draw_dsc_type_t type, const lv_layer_t *layer, const lv_area_t *clip, const void *dsc,
+                     const lv_area_t *coords, lv_area_t *area) {
+  if (type == LV_DRAW_DSC_TYPE_LINE) {
+    const lv_draw_line_dsc_t *d = dsc;
+    if (d->points == NULL) {
+      area->x1 = (int32_t) LV_MIN(d->p1.x, d->p2.x) - d->width;
+      area->x2 = (int32_t) LV_MAX(d->p1.x, d->p2.x) + d->width;
+      area->y1 = (int32_t) LV_MIN(d->p1.y, d->p2.y) - d->width;
+      area->y2 = (int32_t) LV_MAX(d->p1.y, d->p2.y) + d->width;
+      return;
+    }
+    lv_area_set(area, LV_COORD_MAX, LV_COORD_MAX, LV_COORD_MIN, LV_COORD_MIN);
+    for (int32_t i = 0; i < d->point_cnt; i++) {
+      if (d->points[i].x == LV_DRAW_LINE_POINT_NONE || d->points[i].y == LV_DRAW_LINE_POINT_NONE)
+        continue;
+      area->x1 = (int32_t) LV_MIN(area->x1, d->points[i].x) - d->width;
+      area->x2 = (int32_t) LV_MAX(area->x2, d->points[i].x) + d->width;
+      area->y1 = (int32_t) LV_MIN(area->y1, d->points[i].y) - d->width;
+      area->y2 = (int32_t) LV_MAX(area->y2, d->points[i].y) + d->width;
+    }
+    if (area->x1 == LV_COORD_MAX)
+      *area = *clip;
+    else
+      lv_area_increase(area, d->width, d->width);
+    return;
+  }
+  if (type == LV_DRAW_DSC_TYPE_TRIANGLE) {
+    const lv_draw_triangle_dsc_t *d = dsc;
+    area->x1 = (int32_t) LV_MIN3(d->p[0].x, d->p[1].x, d->p[2].x);
+    area->y1 = (int32_t) LV_MIN3(d->p[0].y, d->p[1].y, d->p[2].y);
+    area->x2 = (int32_t) LV_MAX3(d->p[0].x, d->p[1].x, d->p[2].x);
+    area->y2 = (int32_t) LV_MAX3(d->p[0].y, d->p[1].y, d->p[2].y);
+    return;
+  }
+  if (type == LV_DRAW_DSC_TYPE_MASK_RECTANGLE) {
+    *area = layer->buf_area;
+    return;
+  }
+  if (coords == NULL) { /* a vector: it is submitted with the clip area */
+    *area = *clip;
+    return;
+  }
+  *area = *coords;
+}
+
+static void fill_task(ortho_task_t *t, lv_draw_dsc_type_t type, void *dsc, lv_layer_t *layer, const lv_area_t *clip,
+                      const lv_area_t *area) {
+  t->next = NULL;
+  t->type = type;
+  t->draw_dsc = dsc;
+  t->area = *area;
+  t->_real_area = *area;
+  if (type == LV_DRAW_DSC_TYPE_IMAGE || type == LV_DRAW_DSC_TYPE_LAYER)
+    lv_draw_image_get_transformed_area(&t->_real_area, dsc, area);
+  if (type == LV_DRAW_DSC_TYPE_BOX_SHADOW) {
+    /* A shadow is drawn round its coordinates, not in them. LVGL 9 widened
+     * the task by as much when lv_draw_rect made it; LVGL 10 leaves it to
+     * whoever needs to know. */
+    const lv_draw_box_shadow_dsc_t *d = dsc;
+    lv_area_increase(&t->_real_area, d->spread + d->width, d->spread + d->width);
+    lv_area_move(&t->_real_area, d->ofs_x, d->ofs_y);
+  }
+  t->clip_area = *clip;
+  t->matrix = layer->matrix;
+  t->target_layer = layer;
+  t->opa = layer->opa;
+}
+
+/* Keeps a copy to rest in the queue: the descriptor, and what it points to
+ * that its caller may free or rewrite once the call returns -- the text, a
+ * file name or symbol as an image source, a line's points. An image held in
+ * memory, a font and a layer are not copied: they live until the frame is
+ * flushed, and a layer is not freed before LVGL asks this unit to finish. */
+#define ORTHO_ROUND(n) (((n) + 15u) & ~(size_t) 15u)
+static ortho_task_t *queue_copy(lv_draw_dsc_type_t type, const void *dsc, size_t bytes) {
+  const char *text = NULL;
+  size_t text_n = 0;
+  const void *src = NULL;
+  size_t src_n = 0;
+  const lv_point_precise_t *points = NULL;
+  size_t points_n = 0;
+
+  if (type == LV_DRAW_DSC_TYPE_LABEL) {
+    const lv_draw_label_dsc_t *d = dsc;
+    if (d->text) {
+      text = d->text;
+      while (text_n < d->text_length && text[text_n] != '\0')
+        text_n++;
+    }
+  } else if (type == LV_DRAW_DSC_TYPE_IMAGE || type == LV_DRAW_DSC_TYPE_ARC) {
+    src = type == LV_DRAW_DSC_TYPE_IMAGE ? ((const lv_draw_image_dsc_t *) dsc)->src
+                                         : ((const lv_draw_arc_dsc_t *) dsc)->img_src;
+    if (src) {
+      const lv_image_src_t kind = lv_image_src_get_type(src);
+      if (kind == LV_IMAGE_SRC_FILE || kind == LV_IMAGE_SRC_SYMBOL)
+        src_n = lv_strlen(src) + 1;
+    }
+  } else if (type == LV_DRAW_DSC_TYPE_LINE) {
+    const lv_draw_line_dsc_t *d = dsc;
+    if (d->points && d->point_cnt > 0) {
+      points = d->points;
+      points_n = (size_t) d->point_cnt;
+    }
+  }
+
+  const size_t head = ORTHO_ROUND(sizeof(ortho_task_t));
+  const size_t body = ORTHO_ROUND(bytes);
+  const size_t extra = (text ? ORTHO_ROUND(text_n + 1) : 0) + ORTHO_ROUND(src_n) +
+                       ORTHO_ROUND(points_n * sizeof(lv_point_precise_t));
+  uint8_t *mem = lv_malloc(head + body + extra);
+  if (mem == NULL)
+    return NULL;
+  ortho_task_t *t = (ortho_task_t *) mem;
+  void *copy = mem + head;
+  uint8_t *more = mem + head + body;
+  lv_memcpy(copy, dsc, bytes);
+
+  if (text) {
+    char *s = (char *) more;
+    lv_memcpy(s, text, text_n);
+    s[text_n] = '\0';
+    lv_draw_label_dsc_t *d = copy;
+    d->text = s;
+    d->text_length = (uint32_t) text_n;
+    more += ORTHO_ROUND(text_n + 1);
+  }
+  if (src_n) {
+    lv_memcpy(more, src, src_n);
+    if (type == LV_DRAW_DSC_TYPE_IMAGE)
+      ((lv_draw_image_dsc_t *) copy)->src = more;
+    else
+      ((lv_draw_arc_dsc_t *) copy)->img_src = more;
+    more += ORTHO_ROUND(src_n);
+  }
+  if (points_n) {
+    lv_memcpy(more, points, points_n * sizeof(lv_point_precise_t));
+    ((lv_draw_line_dsc_t *) copy)->points = (lv_point_precise_t *) more;
+  }
+  t->draw_dsc = copy;
+  return t;
+}
+
+static void queue_forget_list(ortho_task_t *t) {
+  while (t) {
+    ortho_task_t *next = t->next;
+    lv_free(t);
+    t = next;
+  }
+}
+
+/* Forgets what is queued without drawing it (the unit is being deleted). */
+static void queue_forget(ortho_unit_t *u) {
+  queue_forget_list(u->q_head);
+  u->q_head = u->q_tail = NULL;
+  u->q_count = 0;
+}
+
+/* The units below this one may still be drawing (a GPU with a command list):
+ * what this one is about to read or draw over has to be in memory first. */
+static void wait_below(ortho_unit_t *u) {
+  for (lv_draw_unit_t *n = u->base.next; n; n = n->next) {
+    if (n->wait_for_finish_cb)
+      n->wait_for_finish_cb(n);
+  }
+}
+
+/* Draws the queue in the order it came: each run of tasks on one matrix
+ * through one set of tiles (as LVGL 9's dispatch did with a layer's task
+ * list), the ones that go faster alone on their own. */
+static void queue_draw(ortho_unit_t *u) {
+  ortho_task_t *head = u->q_head;
+  if (head == NULL)
+    return;
+  /* Taken off first: whatever this draws may ask the units to finish. */
+  u->q_head = u->q_tail = NULL;
+  u->q_count = 0;
+  wait_below(u);
+
+  ortho_task_t *t = head;
+  while (t) {
+    ortho_t o;
+    int32_t n = 0;
+    if (!fast_alone(t) && ortho_from_matrix(&t->matrix, &o)) {
+      for (ortho_task_t *c = t; c && n < LV_DRAW_ORTHO_MAX_BATCH; c = c->next) {
+        if (fast_alone(c) || !same_matrix(c, t) || c->target_layer != t->target_layer)
+          break;
+        u->jobs[n].t = c;
+        if (!task_todo(c, &o, &u->jobs[n].todo)) {
+          /* Nothing to draw: still part of the run. */
+          lv_area_set(&u->jobs[n].todo, 0, 0, -1, -1);
+        }
+        n++;
+      }
+    }
+
+    if (n <= 1) {
+      ortho_task_t *after = t->next;
+      u->task_act = t;
+      execute_alone(u, t);
+      u->task_act = NULL;
+      t = after;
+      continue;
+    }
+
+    ortho_task_t *after = t;
+    for (int32_t i = 0; i < n; i++)
+      after = after->next;
+    int32_t m = 0;
+    for (int32_t i = 0; i < n; i++) {
+      if (u->jobs[i].todo.x2 < u->jobs[i].todo.x1)
+        continue;
+      if (g_fast && big_in_flash(u->jobs[i].t))
+        g_stats.images_flash++; /* drawn in the tiles, see in_flash */
+      u->jobs[m] = u->jobs[i];
+      find_hole(&u->jobs[m]);
+      m++;
+    }
+    u->task_act = t;
+    if (m > 0)
+      draw_jobs(u, u->jobs, m, &o);
+    g_stats.batches++;
+    u->task_act = NULL;
+    t = after;
+  }
+  queue_forget_list(head);
+}
+
+/* LVGL's test of what a unit draws is private to lv_draw.c: the same, for
+ * the units under this one. */
+#define ORTHO_CAN(name, T)                                                                                            \
+  (cbs->can_draw_##name##_cb ? cbs->can_draw_##name##_cb(n, layer, (const T *) dsc) : cbs->draw_##name##_cb != NULL)
+static bool unit_takes(lv_draw_unit_t *n, lv_layer_t *layer, lv_draw_dsc_type_t type, const void *dsc) {
+  const lv_draw_unit_draw_cbs_t *cbs = n->draw_cbs;
+  if (cbs == NULL)
+    return false;
+  switch (type) {
+    case LV_DRAW_DSC_TYPE_FILL:
+      return ORTHO_CAN(fill, lv_draw_fill_dsc_t);
+    case LV_DRAW_DSC_TYPE_BORDER:
+      return ORTHO_CAN(border, lv_draw_border_dsc_t);
+    case LV_DRAW_DSC_TYPE_BOX_SHADOW:
+      return ORTHO_CAN(box_shadow, lv_draw_box_shadow_dsc_t);
+    case LV_DRAW_DSC_TYPE_LETTER:
+      return ORTHO_CAN(letter, lv_draw_letter_dsc_t);
+    case LV_DRAW_DSC_TYPE_LABEL:
+      return ORTHO_CAN(label, lv_draw_label_dsc_t);
+    case LV_DRAW_DSC_TYPE_IMAGE:
+      return ORTHO_CAN(image, lv_draw_image_dsc_t);
+    case LV_DRAW_DSC_TYPE_LAYER:
+      return ORTHO_CAN(layer, lv_draw_image_dsc_t);
+    case LV_DRAW_DSC_TYPE_ARC:
+      return ORTHO_CAN(arc, lv_draw_arc_dsc_t);
+    case LV_DRAW_DSC_TYPE_LINE:
+      return ORTHO_CAN(line, lv_draw_line_dsc_t);
+    case LV_DRAW_DSC_TYPE_TRIANGLE:
+      return ORTHO_CAN(triangle, lv_draw_triangle_dsc_t);
+    case LV_DRAW_DSC_TYPE_MASK_RECTANGLE:
+      return ORTHO_CAN(mask_rect, lv_draw_mask_rect_dsc_t);
+    case LV_DRAW_DSC_TYPE_BLUR:
+      return ORTHO_CAN(blur, lv_draw_blur_dsc_t);
+#if LV_USE_VECTOR_GRAPHIC
+    case LV_DRAW_DSC_TYPE_VECTOR:
+      return ORTHO_CAN(vector, lv_draw_vector_dsc_t);
+#endif
+#if LV_USE_3DTEXTURE
+    case LV_DRAW_DSC_TYPE_3D:
+      return ORTHO_CAN(3d, lv_draw_3d_dsc_t);
+#endif
+    default:
+      return false;
+  }
+}
+#undef ORTHO_CAN
+
+static void unit_draws(lv_draw_unit_t *n, lv_layer_t *layer, const lv_area_t *clip, lv_draw_dsc_type_t type,
+                       const void *dsc, const lv_area_t *coords) {
+  const lv_draw_unit_draw_cbs_t *cbs = n->draw_cbs;
+#if LV_USE_DRAW_COUNTERS
+  n->draw_count[type]++;
+#endif
+  switch (type) {
+    case LV_DRAW_DSC_TYPE_FILL:
+      cbs->draw_fill_cb(n, layer, clip, dsc, coords);
+      break;
+    case LV_DRAW_DSC_TYPE_BORDER:
+      cbs->draw_border_cb(n, layer, clip, dsc, coords);
+      break;
+    case LV_DRAW_DSC_TYPE_BOX_SHADOW:
+      cbs->draw_box_shadow_cb(n, layer, clip, dsc, coords);
+      break;
+    case LV_DRAW_DSC_TYPE_LETTER:
+      cbs->draw_letter_cb(n, layer, clip, dsc, coords);
+      break;
+    case LV_DRAW_DSC_TYPE_LABEL:
+      cbs->draw_label_cb(n, layer, clip, dsc, coords);
+      break;
+    case LV_DRAW_DSC_TYPE_IMAGE:
+      cbs->draw_image_cb(n, layer, clip, dsc, coords);
+      break;
+    case LV_DRAW_DSC_TYPE_LAYER:
+      cbs->draw_layer_cb(n, layer, clip, dsc, coords);
+      break;
+    case LV_DRAW_DSC_TYPE_ARC:
+      cbs->draw_arc_cb(n, layer, clip, dsc, coords);
+      break;
+    case LV_DRAW_DSC_TYPE_LINE:
+      cbs->draw_line_cb(n, layer, clip, dsc);
+      break;
+    case LV_DRAW_DSC_TYPE_TRIANGLE:
+      cbs->draw_triangle_cb(n, layer, clip, dsc);
+      break;
+    case LV_DRAW_DSC_TYPE_MASK_RECTANGLE:
+      cbs->draw_mask_rect_cb(n, layer, clip, dsc);
+      break;
+    case LV_DRAW_DSC_TYPE_BLUR:
+      cbs->draw_blur_cb(n, layer, clip, dsc, coords);
+      break;
+#if LV_USE_VECTOR_GRAPHIC
+    case LV_DRAW_DSC_TYPE_VECTOR:
+      cbs->draw_vector_cb(n, layer, clip, dsc);
+      break;
+#endif
+#if LV_USE_3DTEXTURE
+    case LV_DRAW_DSC_TYPE_3D:
+      cbs->draw_3d_cb(n, layer, clip, dsc, coords);
+      break;
+#endif
+    default:
+      break;
+  }
+}
+
+/* Hands a descriptor down the fallback chain, as LVGL does with its main
+ * unit's: the first unit that takes it draws it, after the ones above it
+ * have finished. */
+static void pass_on(ortho_unit_t *u, lv_layer_t *layer, const lv_area_t *clip, lv_draw_dsc_type_t type,
+                    const void *dsc, const lv_area_t *coords) {
+  uint32_t guard = lv_draw_get_unit_count();
+  for (lv_draw_unit_t *n = u->base.fallback; n && guard; n = n->fallback, guard--) {
+    if (unit_takes(n, layer, type, dsc)) {
+      unit_draws(n, layer, clip, type, dsc, coords);
+      return;
+    }
+    if (n->wait_for_finish_cb)
+      n->wait_for_finish_cb(n);
+  }
+  LV_LOG_WARN("lv_draw_ortho: no unit under it draws type %d", (int) type);
+}
+
+static void ortho_draw(lv_draw_unit_t *unit, lv_layer_t *layer, const lv_area_t *clip, lv_draw_dsc_type_t type,
+                       const void *dsc, const lv_area_t *coords) {
+  ortho_unit_t *u = (ortho_unit_t *) unit;
+  if (!layer_turned(layer)) {
+    pass_on(u, layer, clip, type, dsc, coords);
+    return;
+  }
+
+  lv_area_t area;
+  dsc_area(type, layer, clip, dsc, coords, &area);
+  /* A run is one layer's, up to LV_DRAW_ORTHO_MAX_BATCH. */
+  if (u->q_head && (u->q_tail->target_layer != layer || u->q_count >= LV_DRAW_ORTHO_MAX_BATCH))
+    queue_draw(u);
+
+  const size_t bytes = dsc_bytes(type);
+  ortho_task_t *t = g_batch && bytes ? queue_copy(type, dsc, bytes) : NULL;
+  if (t) {
+    fill_task(t, type, t->draw_dsc, layer, clip, &area);
+    if (u->q_tail)
+      u->q_tail->next = t;
+    else
+      u->q_head = t;
+    u->q_tail = t;
+    u->q_count++;
+    return;
+  }
+
+  /* Not kept -- batching off, a vector, no memory: what is waiting first,
+   * then this one at once, on its caller's own descriptor. */
+  queue_draw(u);
+  if (!sw_draws(type)) {
+    g_stats.tasks_refused++;
+    pass_on(u, layer, clip, type, dsc, coords);
+    return;
+  }
+  wait_below(u);
+  ortho_task_t one;
+  lv_memzero(&one, sizeof(one));
+  fill_task(&one, type, (void *) dsc, layer, clip, &area);
+  u->task_act = &one;
+  execute_alone(u, &one);
+  u->task_act = NULL;
+}
+
+#define ORTHO_DRAW_CB(name, T)                                                                                        \
+  static void draw_##name##_cb(lv_draw_unit_t *unit, lv_layer_t *layer, const lv_area_t *clip, const T *dsc,          \
+                               const lv_area_t *coords) {                                                             \
+    ortho_draw(unit, layer, clip, dsc->base.type, dsc, coords);                                                       \
+  }
+#define ORTHO_DRAW_CB_NO_COORDS(name, T)                                                                              \
+  static void draw_##name##_cb(lv_draw_unit_t *unit, lv_layer_t *layer, const lv_area_t *clip, const T *dsc) {        \
+    ortho_draw(unit, layer, clip, dsc->base.type, dsc, NULL);                                                         \
+  }
+ORTHO_DRAW_CB(fill, lv_draw_fill_dsc_t)
+ORTHO_DRAW_CB(border, lv_draw_border_dsc_t)
+ORTHO_DRAW_CB(box_shadow, lv_draw_box_shadow_dsc_t)
+ORTHO_DRAW_CB(letter, lv_draw_letter_dsc_t)
+ORTHO_DRAW_CB(label, lv_draw_label_dsc_t)
+ORTHO_DRAW_CB(image, lv_draw_image_dsc_t)
+ORTHO_DRAW_CB(layer, lv_draw_image_dsc_t)
+ORTHO_DRAW_CB(arc, lv_draw_arc_dsc_t)
+ORTHO_DRAW_CB(blur, lv_draw_blur_dsc_t)
+ORTHO_DRAW_CB_NO_COORDS(line, lv_draw_line_dsc_t)
+ORTHO_DRAW_CB_NO_COORDS(triangle, lv_draw_triangle_dsc_t)
+ORTHO_DRAW_CB_NO_COORDS(mask_rect, lv_draw_mask_rect_dsc_t)
+#if LV_USE_VECTOR_GRAPHIC
+ORTHO_DRAW_CB_NO_COORDS(vector, lv_draw_vector_dsc_t)
+#endif
+#if LV_USE_3DTEXTURE
+ORTHO_DRAW_CB(3d, lv_draw_3d_dsc_t)
+#endif
+#undef ORTHO_DRAW_CB
+#undef ORTHO_DRAW_CB_NO_COORDS
+
+/* Every type is taken, so LVGL never goes round this unit: an upright layer's
+ * descriptor is passed on from here, without drawing the queue first. The
+ * queue only ever holds turned layers, and no upright layer's buffer is
+ * among them. */
+static const lv_draw_unit_draw_cbs_t ortho_cbs = {
+    .draw_fill_cb = draw_fill_cb,
+    .draw_border_cb = draw_border_cb,
+    .draw_box_shadow_cb = draw_box_shadow_cb,
+    .draw_letter_cb = draw_letter_cb,
+    .draw_label_cb = draw_label_cb,
+    .draw_image_cb = draw_image_cb,
+    .draw_layer_cb = draw_layer_cb,
+    .draw_arc_cb = draw_arc_cb,
+    .draw_line_cb = draw_line_cb,
+    .draw_triangle_cb = draw_triangle_cb,
+    .draw_mask_rect_cb = draw_mask_rect_cb,
+    .draw_blur_cb = draw_blur_cb,
+#if LV_USE_VECTOR_GRAPHIC
+    .draw_vector_cb = draw_vector_cb,
+#endif
+#if LV_USE_3DTEXTURE
+    .draw_3d_cb = draw_3d_cb,
+#endif
+};
+
+static int32_t finish_cb(lv_draw_unit_t *draw_unit) {
+  queue_draw((ortho_unit_t *) draw_unit);
+  fence(); /* and the turner done, before LVGL reads or flushes the buffer */
+  return 0;
+}
+#endif
 
 /* ------------------------------------------------------------------------ */
 /* LVGL's copies between frame buffers                                      */
@@ -2576,6 +3129,9 @@ static void more_tiles(ortho_unit_t *u) {
 
 static int32_t delete_cb(lv_draw_unit_t *draw_unit) {
   ortho_unit_t *u = (ortho_unit_t *) draw_unit;
+#if LVGL_VERSION_MAJOR >= 10
+  queue_forget(u);
+#endif
   fence();
   if (g_helper.on) {
     helper_stop_thread();
@@ -2629,8 +3185,16 @@ bool lv_draw_ortho_init(void) {
   }
   u->text_mutex_ready = lv_mutex_init(&u->text_mutex) == LV_RESULT_OK;
   u->base.name = "ORTHO";
+#if LVGL_VERSION_MAJOR >= 10
+  /* The main unit from now on: whatever was registered before it draws what
+   * this one does not (the upright layers), as its fallback. */
+  u->base.draw_cbs = &ortho_cbs;
+  u->base.wait_for_finish_cb = finish_cb;
+  u->base.fallback = u->base.next;
+#else
   u->base.evaluate_cb = evaluate;
   u->base.dispatch_cb = dispatch;
+#endif
   u->base.delete_cb = delete_cb;
   u->tile_alloc[0] = tile;
   g_tile_internal = internal;

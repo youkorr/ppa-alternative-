@@ -126,6 +126,66 @@ static uint32_t color = 0x123456;
 static bool opaque = true;
 static bool vertical = true;
 static bool gradient_only = false;
+static bool extras = false;
+
+/* A 24x16 RGB565 picture held in memory, an image source LVGL keeps a pointer to. */
+static uint16_t picture_px[24 * 16];
+static const lv_image_dsc_t picture = {
+    .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = 24, .h = 16, .stride = 24 * 2},
+    .data_size = sizeof(picture_px),
+    .data = (const uint8_t *)picture_px,
+};
+
+/* Drawn by hand, from this stack frame. LVGL 10 says nothing handed to a draw
+ * call is used once it returns, and a unit that keeps descriptors for later
+ * has to copy what they point to: the points and the text are scribbled over
+ * after each call, so one that kept the pointers would draw garbage. */
+static void draw_by_hand(lv_event_t * e)
+{
+    lv_layer_t * layer = lv_event_get_layer(e);
+    lv_area_t c;
+    lv_obj_get_coords(lv_event_get_current_target(e), &c);
+
+    lv_point_precise_t pts[4] = {{c.x1 + 4, c.y1 + 4}, {c.x1 + 30, c.y1 + 26}, {c.x1 + 12, c.y1 + 44}, {c.x1 + 46, c.y1 + 52}};
+    lv_draw_line_dsc_t line;
+    lv_draw_line_dsc_init(&line);
+    line.points = pts;
+    line.point_cnt = 4;
+    line.width = 4;
+    line.round_start = 1;
+    line.round_end = 1;
+    line.color = lv_color_hex(0xff8040);
+    lv_draw_line(layer, &line);
+
+    lv_draw_triangle_dsc_t tri;
+    lv_draw_triangle_dsc_init(&tri);
+    tri.p[0].x = c.x1 + 50;
+    tri.p[0].y = c.y1 + 6;
+    tri.p[1].x = c.x1 + 74;
+    tri.p[1].y = c.y1 + 40;
+    tri.p[2].x = c.x1 + 52;
+    tri.p[2].y = c.y1 + 50;
+    tri.color = lv_color_hex(0x40c080);
+    lv_draw_triangle(layer, &tri);
+
+    char text[32];
+    lv_snprintf(text, sizeof(text), "%s", "copy me");
+    lv_draw_label_dsc_t label;
+    lv_draw_label_dsc_init(&label);
+    label.text = text;
+#if LVGL_VERSION_MAJOR < 10
+    label.text_local = 1;
+#endif
+    label.color = lv_color_hex(0xffffff);
+    lv_area_t a = {c.x1 + 2, c.y1 + 54, c.x2 - 2, c.y1 + 72};
+    lv_draw_label(layer, &label, &a);
+
+#if LVGL_VERSION_MAJOR >= 10
+    memset(pts, 0x55, sizeof(pts));
+    memset(text, 'X', sizeof(text) - 1);
+    text[sizeof(text) - 1] = '\0';
+#endif
+}
 
 static void build(lv_obj_t * scr)
 {
@@ -150,6 +210,40 @@ static void build(lv_obj_t * scr)
         lv_label_set_text(label, "Ortho");
         lv_obj_center(label);
     }
+    if(!extras) return;
+    for(int i = 0; i < 24 * 16; i++) picture_px[i] = (uint16_t)((i * 2654435761u) >> 16);
+
+    static const lv_point_precise_t zigzag[] = {{0, 0}, {20, 14}, {40, 0}, {60, 14}};
+    lv_obj_t * l = lv_line_create(scr);
+    lv_line_set_points(l, zigzag, 4);
+    lv_obj_set_pos(l, 8, 176);
+    lv_obj_set_style_line_width(l, 3, 0);
+    lv_obj_set_style_line_color(l, lv_color_hex(0xe0e040), 0);
+
+    lv_obj_t * arc = lv_arc_create(scr);
+    lv_obj_set_size(arc, 56, 56);
+    lv_obj_set_pos(arc, 76, 172);
+    lv_arc_set_value(arc, 60);
+
+    lv_obj_t * img = lv_image_create(scr);
+    lv_image_set_src(img, &picture);
+    lv_obj_set_pos(img, 140, 176);
+
+    lv_obj_t * turned = lv_image_create(scr);
+    lv_image_set_src(turned, &picture);
+    lv_obj_set_pos(turned, 140, 206);
+    lv_image_set_rotation(turned, 300);
+    lv_image_set_scale(turned, 384);
+
+    lv_obj_t * sym = lv_image_create(scr);
+    lv_image_set_src(sym, LV_SYMBOL_OK);
+    lv_obj_set_pos(sym, 176, 178);
+
+    lv_obj_t * hand = lv_obj_create(scr);
+    lv_obj_remove_style_all(hand);
+    lv_obj_set_size(hand, 80, 76);
+    lv_obj_set_pos(hand, 166, 2);
+    lv_obj_add_event_cb(hand, draw_by_hand, LV_EVENT_DRAW_MAIN, NULL);
 }
 
 static int check(lv_display_rotation_t rot, lv_color_format_t cf, bool batch)
@@ -220,6 +314,13 @@ int main(int argc, char ** argv)
         vertical = true;
         fail |= check((lv_display_rotation_t)rot, LV_COLOR_FORMAT_RGB565, false);
     }
+    extras = true;
+    for(int rot = LV_DISPLAY_ROTATION_90; rot <= LV_DISPLAY_ROTATION_270; rot++) {
+        fail |= check((lv_display_rotation_t)rot, LV_COLOR_FORMAT_RGB565, true);
+        fail |= check((lv_display_rotation_t)rot, LV_COLOR_FORMAT_XRGB8888, true);
+        fail |= check((lv_display_rotation_t)rot, LV_COLOR_FORMAT_RGB565, false);
+    }
+    extras = false;
     gradient_only = true;
     for(int rot = LV_DISPLAY_ROTATION_90; rot <= LV_DISPLAY_ROTATION_270; rot++) {
         color ^= 0x13579b;

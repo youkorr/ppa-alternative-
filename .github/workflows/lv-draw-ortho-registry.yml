@@ -77,9 +77,21 @@ jobs:
           - lvgl: v9.6.0
             flags: "-O2 -g -DLV_USE_OS=1"
             args: "--cores"
+          # LVGL 10 is unreleased: pinned to the master commit the port was
+          # checked against, so a red run here is about this unit.
+          - lvgl: d403cb9014fa8812cf890880a255cadae77f5ddb
+            flags: "-O2 -g"
+            args: ""
+          - lvgl: d403cb9014fa8812cf890880a255cadae77f5ddb
+            flags: "-O2 -g -DLV_USE_OS=1"
+            args: "--cores"
     steps:
       - uses: actions/checkout@v4
-      - run: git clone --depth 1 -b ${{ matrix.lvgl }} https://github.com/lvgl/lvgl /tmp/lvgl
+      - name: LVGL ${{ matrix.lvgl }}
+        run: |
+          git init -q /tmp/lvgl
+          git -C /tmp/lvgl fetch -q --depth 1 https://github.com/lvgl/lvgl ${{ matrix.lvgl }}
+          git -C /tmp/lvgl checkout -q FETCH_HEAD
       - name: Compare standalone RC source with stock LVGL
         run: |
           make -C test -j4 LVGL=/tmp/lvgl BUILD=build-standalone CFLAGS="${{ matrix.flags }}" build-standalone/standalone_test
