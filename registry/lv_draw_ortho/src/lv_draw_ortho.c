@@ -1117,7 +1117,12 @@ static bool helper_on(int core) {
   h->go = xSemaphoreCreateBinary();
   h->done = xSemaphoreCreateBinary();
   if (h->go && h->done) {
+#ifdef LV_DRAW_THREAD_STACK_SIZE
     const uint32_t stack = LV_MAX(LV_DRAW_THREAD_STACK_SIZE, 12 * 1024);
+#else
+    /* LVGL 10 has no draw threads, and no setting for their stack. */
+    const uint32_t stack = 12 * 1024;
+#endif
     if (xTaskCreatePinnedToCore(helper_main, core ? "lv_ortho1" : "lv_ortho0", stack, h, g_helper.prio, &h->task,
                                 core) == pdPASS)
       return true;
