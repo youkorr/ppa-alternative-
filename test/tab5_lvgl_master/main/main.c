@@ -3,8 +3,8 @@
  * Copyright (c) 2026 youkorr
  * Part of ppa-alternative: https://github.com/youkorr/ppa-alternative-
  *
- * An M5Stack Tab5 (720x1280 portrait panel) shown in landscape at 270
- * degrees, drawn by lv_draw_ortho on LVGL master: LVGL draws in the panel's
+ * An M5Stack Tab5 (720x1280 portrait panel) shown in landscape as ESPHome's
+ * rotation: 270 shows it, drawn by lv_draw_ortho on LVGL master: LVGL draws in the panel's
  * own orientation, the PPA turns the tiles into the panel's frame buffers,
  * and nothing turns the frame afterwards. Two frame buffers, the panel's own
  * (DIRECT mode); a frame is shown by switching to it.
@@ -33,7 +33,10 @@
 #include "lv_draw_ortho_ppa.h"
 #include "tab5_lcd.h"
 
-#define ROTATION LV_DISPLAY_ROTATION_270
+/* ESPHome's rotation: 270, the Tab5's landscape. ESPHome counts clockwise and
+ * LVGL counter-clockwise, so it is LVGL's 90 -- the same conversion as
+ * lvgl_ortho's lv_rotation() in components/lvgl_ortho. */
+#define ROTATION LV_DISPLAY_ROTATION_90
 #define FRAME_BUFFERS 2
 #define SCENE_MS 20000
 #define REPORT_MS 5000
