@@ -14,7 +14,13 @@
   gained a scene with lines, an arc, plain and rotated images, and a line, a
   triangle and a label drawn from a stack buffer that is scribbled over once
   drawn. It passes pixel-exact on 9.5.0, 9.6.0 and master d403cb9, with
-  ASan and UBSan clean. Not yet measured on hardware against LVGL master.
+  ASan and UBSan clean.
+* Measured on an M5Stack Tab5 with one firmware built on LVGL 9.6.0 and on
+  master: 48.2 and 12.0 frames per second on both (interface, whole screen
+  redrawn every frame), every counter equal. `test/tab5_lvgl_master` is that
+  firmware.
+* FreeRTOS with LVGL master: the second core's task no longer reads
+  `LV_DRAW_THREAD_STACK_SIZE`, which LVGL 10 removed with its draw threads.
 
 ## 0.3.0
 
